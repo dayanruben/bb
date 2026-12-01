@@ -111,8 +111,13 @@ import {
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS,
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_THREAD_INFO_SECTION_GROUPS,
+  experimental_threadDisplayTitle,
 } from "@get-bb/plugin-sdk";
 import { experimental_resolveThreadStatus } from "@get-bb/plugin-sdk/internal/thread-status";
+import {
+  parseMcpElicitation,
+  validateMcpFormContent,
+} from "@get-bb/plugin-sdk/internal/mcp-elicitation";
 import {
   ThreadActionsContextMenu,
   ThreadActionsMenu,
@@ -262,7 +267,6 @@ export const pluginSdkAppImplementation = {
   experimental_THREAD_INFO_SECTION_GROUPS,
   experimental_useSidebarThreadSplit: useSidebarThreadSplit,
   experimental_useExperiment: useExperiment,
-  experimental_useThreadContextKind: useThreadContextKind,
   experimental_useThreadExtensionState: usePluginThreadExtensionState,
   experimental_useSidebarNavigation: useSidebarNavigation,
   experimental_useSidebarNavigationSplit: useSidebarNavigationSplit,
@@ -276,6 +280,9 @@ export const pluginSdkAppImplementation = {
   ThreadTitle: PluginThreadTitle,
   experimental_ThreadStatusGlyph: ThreadStatusGlyph,
   experimental_resolveThreadStatus,
+  experimental_parseMcpElicitation: parseMcpElicitation,
+  experimental_validateMcpFormContent: validateMcpFormContent,
+  experimental_threadDisplayTitle,
   useEnvironmentProviders,
   useSdk,
   experimental_useProviders: useProviders,
@@ -287,4 +294,5 @@ export const pluginSdkAppImplementation = {
 
 export const retiredPluginSdkAppMembers = {
   experimental_useSidebarThreadPullRequest: useSidebarThreadPullRequest,
+  experimental_useThreadContextKind: useThreadContextKind,
 };
