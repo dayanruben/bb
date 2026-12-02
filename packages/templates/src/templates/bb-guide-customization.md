@@ -159,7 +159,9 @@ the same button.
 
 `bb settings usage --refresh` fetches fresh provider usage; ordinary reads may
 reuse results for 10 seconds. The SDK equivalent is
-`bb.sdk.system.usageLimits({ refresh: true })`.
+`bb.sdk.system.usageLimits({ refresh: true })`. It reports only the provider
+accounts signed in on one machine. For Account Pooler accounts and the
+Provider usage panel, see the `provider-usage` skill.
 
 Command line: Settings → General → Command line puts the `bb` command on PATH
 on the computer that runs the bb server, so the user, a script, or an agent
@@ -228,9 +230,13 @@ connect over the first one that answers; see Server access in
 `bb guide machines`. It defaults on for early adopters.
 `pluginUpdates` lists plugin updates on Settings → Updates with Update and
 Update all, and counts them in the sidebar updates badge; see `bb guide plugins`.
+`inlineVisEmbedAssets` embeds the images, media, scripts and stylesheets an
+HTML file shown with `::inline-vis` references into the page, so they load
+over bb connect. It defaults on for early adopters.
 `bb settings general earlyAdopter on` (Settings → Experiments → Become an early
 adopter) turns on the experiments marked Early adopter, currently
-`compactExpiredCache`, `pluginUpdates`, and `serverRoutes`; an experiment you set yourself keeps your value.
+`compactExpiredCache`, `pluginUpdates`, `serverRoutes`, and
+`inlineVisEmbedAssets`; an experiment you set yourself keeps your value.
 
 Launcher settings
 
@@ -281,6 +287,8 @@ badges shown while holding the modifier key; shortcuts work either way.
 in the current window, like the sidebar arrows. `thread.previous` /
 `thread.next` follow sidebar order instead: `Mod+Shift+[` / `Mod+Shift+]`
 on desktop and `Control+Shift+[` / `Control+Shift+]` on the web.
+Each press advances from the last thread the shortcut opened, even while that
+thread is still loading.
 
 `thread.rename`, `thread.archive`, `thread.markRead`, and `thread.pin` start
 unbound and act on the focused pane's open thread; Mark read and Pin toggle
