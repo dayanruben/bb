@@ -361,16 +361,23 @@ telemetry Worker in `apps/telemetry`), about once a minute and at shutdown. The
 Worker checks each batch, adds approximate location (country, region, city)
 from Cloudflare without passing on the IP address, and forwards it to PostHog
 with `$process_person_profile: false`, so PostHog keeps no person profile for
-an install. Batches carry a random install id, app version, install kind,
+an install. It also writes every event to bb's own ClickHouse database
+(`apps/telemetry/db`). Batches carry a random install id, app version, install kind,
 platform, OS release, architecture, and Node version. The id lives in
 `telemetry-id-v2` in the data directory; the older `telemetry-id` is no longer
 read. Unsent telemetry waits in `telemetry-outbox.json` in the data directory
 (not `bb.db`) and is sent on the next start; opting out deletes it.
-Threads and messages are counted, not sent one by one: the counts go out as
-`usage_counts` events, one per period, provider, and initiator, with
+Threads and messages are recorded twice. They are counted, and the counts go
+out as `usage_counts` events, one per period, provider, and initiator, with
 `threads_created`, `messages_sent`, `period` (the bucket length, now `day`), and
 `period_start` (UTC). A period is sent once it is over, or at shutdown for the
-period so far.
+period so far. Each one is also sent with the next batch as its own
+`thread_created` or `user_message_sent` event, with `provider`, `initiator`,
+`is_child_thread`, and for a message `message_source` (`thread_create`,
+`thread_send`, or `queued_message`): no thread id, title, or content. The
+Worker keeps these two events out of PostHog, which gets only the counts, and
+writes them to ClickHouse. When more than 1,000 events are waiting to be sent,
+the oldest of these two is dropped first; the counts still include it.
 The server sends events such as `app_started`, `telemetry_disabled`, and
 `plugin_installed`. The app reports setup-guide and
 first-send events through `POST /api/v1/system/telemetry/events`
@@ -782,9 +789,37 @@ selection), `reasoningCli` (launch-time reasoning flags), `nativeReasoning`
 (ACP `session/set_config_option` reasoning), `nativeSkillRoots`
 (`{"user": [...], "project": [...]}` relative paths; an entry is a path or
 `{"path": ..., "recursive": true, "ancestors": true}`), `permissionCli`
-(permission-mode launch flags), `supportsManualCompaction` (bb hides
+(permission-mode launch flags, see below), `supportsManualCompaction` (bb hides
 `/compact` otherwise), `providerUsage`, and `dialect` (`grok`, `opencode`,
 `omp`, or `fx`).
+
+`permissionCli` sets the launch flags for each permission mode: `full` for the
+`full` mode and `workspaceWrite` for the `accept-edits` mode. bb puts the flags
+for the thread's mode after the first `insertAfterArgs` entries of `args`. The
+default is `0`, which puts the flags before all `args`. When `command` is a
+shell that runs a script, the flags must come after the script. Set
+`insertAfterArgs` to the length of `args`, so that the flags arrive in `"$@"`:
+
+```json
+{
+  "id": "my-agent",
+  "displayName": "My agent",
+  "command": "/bin/sh",
+  "args": ["-c", "exec my-agent acp \"$@\"", "my-agent"],
+  "permissionCli": {
+    "full": ["--dangerously-skip-permissions"],
+    "insertAfterArgs": 3
+  }
+}
+```
+
+If `insertAfterArgs` is `0` here, the shell reads the flag as its own option,
+rejects it, and exits before the agent starts.
+
+`insertAfterArgs` moves only the `permissionCli` flags. bb puts the
+`modelCli` and `reasoningCli` flags before all `args`, so do not set them on a
+shell wrapper. A value larger than the length of `args` puts the flags after
+all `args`.
 
 Changes apply immediately, with no restart. A custom agent's command is local
 code execution and only works with a co-located daemon. The `customAcpAgents`
@@ -1402,11 +1437,12 @@ enables it. Account tokens and per-machine hub tokens are 0600 files under
 `<dataDir>/plugins/account-pool/files/accounts/`. A pool from an earlier bb
 keeps them in `secrets/accounts/`; the plugin moves them on its next load.
 
-| Setting                    | Default                                 | Effect                                                                                                                                             |
-| -------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `switchThreshold`          | `0.98`                                  | Shared or model-family quota fraction from which other accounts are preferred; the account still serves matching traffic until upstream refuses it |
-| `anthropicUpstreamBaseUrl` | `https://api.anthropic.com`             | Upstream for Claude traffic; only for tests and QA with a fake upstream                                                                            |
-| `codexUpstreamBaseUrl`     | `https://chatgpt.com/backend-api/codex` | Upstream for Codex traffic; only for tests and QA with a fake upstream                                                                             |
+| Setting                    | Default                                 | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `switchThreshold`          | `0.98`                                  | Shared or model-family quota fraction from which other accounts are preferred; the account still serves matching traffic until upstream refuses it                                                                                                                                                                                                                                                                                                                                                                                 |
+| `accountSelection`         | `stay`                                  | `stay` keeps the current account until it passes the threshold or fails, then advances in priority order; `first` always picks the first eligible account in priority order; `spread` picks the eligible account with the fewest recent conversations, then the most weekly quota left for the time until its reset; `expiring-first` picks the eligible account whose longest limit window resets soonest. Except with `stay`, an account that just failed with HTTP 408, 5xx, 529 or a connection error goes last for one minute |
+| `anthropicUpstreamBaseUrl` | `https://api.anthropic.com`             | Upstream for Claude traffic; only for tests and QA with a fake upstream                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `codexUpstreamBaseUrl`     | `https://chatgpt.com/backend-api/codex` | Upstream for Codex traffic; only for tests and QA with a fake upstream                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 Inspect and change them with `bb pool config` and
 `bb pool config set <key> <value>`. Values stored through `bb.settings` by

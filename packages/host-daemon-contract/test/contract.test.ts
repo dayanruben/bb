@@ -22,6 +22,7 @@ import {
   hostDaemonEnrollRequestSchema,
   hostDaemonEnrollResponseSchema,
   hostDaemonCommandResultSchemaByType,
+  hostDaemonCommandRegistry,
   hostDaemonCommandSchema,
   hostDaemonDaemonWsMessageSchema,
   hostDaemonEventBatchRequestSchema,
@@ -1115,7 +1116,7 @@ describe("host-daemon command schemas", () => {
   });
 
   it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(286);
+    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(288);
     expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
   });
 
@@ -1161,7 +1162,9 @@ describe("host-daemon command schemas", () => {
     expect(contract.isCompatibleHostDaemonProtocolVersion(283)).toBe(false);
     expect(contract.isCompatibleHostDaemonProtocolVersion(284)).toBe(false);
     expect(contract.isCompatibleHostDaemonProtocolVersion(285)).toBe(false);
-    expect(contract.isCompatibleHostDaemonProtocolVersion(286)).toBe(true);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(286)).toBe(false);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(287)).toBe(false);
+    expect(contract.isCompatibleHostDaemonProtocolVersion(288)).toBe(true);
     expect(contract.hostDaemonSupportsDesktopBrokerProof(247)).toBe(false);
     expect(contract.hostDaemonSupportsDesktopBrokerProof(248)).toBe(true);
   });
@@ -3840,5 +3843,27 @@ describe("daemon websocket message dispatch", () => {
     );
 
     expect(viaMessageSchemaCpuUs).toBeLessThan(viaMemberSchemaCpuUs * 4);
+  });
+
+  it("validates a settled RPC request without scanning unrelated commands", () => {
+    const command = {
+      type: "thread.storage.delete",
+      environmentId: "env_example",
+      threadId: "thr_example",
+    } as const;
+    const request = {
+      type: "host-rpc.request",
+      requestId: "rpc-example",
+      command,
+    };
+    const member = hostDaemonCommandRegistry[command.type].schema;
+    expect(hostDaemonServerWsMessageSchema.parse(request)).toEqual(request);
+
+    const requestCpuUs = cpuUsPerParse(() =>
+      hostDaemonServerWsMessageSchema.parse(request),
+    );
+    const memberCpuUs = cpuUsPerParse(() => member.parse(command));
+
+    expect(requestCpuUs).toBeLessThan(memberCpuUs * 12);
   });
 });
