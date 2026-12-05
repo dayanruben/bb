@@ -34,6 +34,7 @@ export interface AgentRuntimeContributedEnvEntry {
     | { plugin: string }
     | { core: "machine-git" | "machine-environment" | "project-environment" };
   reason: string;
+  recordValue: boolean;
 }
 
 export type AgentRuntimeExecutionOptions = RuntimeThreadExecutionOptions;
@@ -183,6 +184,7 @@ export interface ResumeThreadArgs {
   threadId: string;
   projectId?: string;
   providerThreadId: string;
+  providerThreadPrompted: boolean;
   providerId: string;
   contributedEnv?: readonly AgentRuntimeContributedEnvEntry[];
   options: AgentRuntimeExecutionOptions;

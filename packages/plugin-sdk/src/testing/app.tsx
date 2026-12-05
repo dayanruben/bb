@@ -166,6 +166,7 @@ import {
   type ExperimentalPanelController,
   type ExperimentalPluginFixedTabReference,
   type NewThreadComposerProps,
+  type FollowUpComposerProps,
   type BranchPickerProps,
   type CheckoutState,
   type ExperimentalPermissionModePickerProps,
@@ -179,7 +180,7 @@ import {
   type SourceCodeProps,
   type JsonValue,
 } from "@get-bb/plugin-sdk";
-import { matchesAppShortcutKey } from "@bb/domain";
+import { matchesAppShortcutKey, pluginIdSchema } from "@bb/domain";
 import {
   assertTestMessageSeq,
   assertTestSettingsTarget,
@@ -280,7 +281,7 @@ export type NavigateCall =
   | {
       method: "toPluginPanel";
       path: string;
-      options?: { subPath?: string; replace?: boolean };
+      options?: Parameters<BbNavigate["toPluginPanel"]>[1];
     }
   | {
       method: "toCompose";
@@ -299,6 +300,7 @@ export type NavigateCall =
       method: "experimental_openTerminal";
       options: Parameters<BbNavigate["experimental_openTerminal"]>[0];
     }
+  | { method: "experimental_toPluginManagement"; pluginId: string }
   | {
       method: "experimental_toSettings";
       target?: ExperimentalSettingsTarget;
@@ -536,6 +538,8 @@ function testComposerKey(scope: PluginComposerScope): string {
       return `test-composer:queued-message:${scope.threadId}:${scope.queuedMessageId}`;
     case "new-thread":
       return `test-composer:new-thread:${scope.projectId ?? ""}`;
+    case "threads":
+      return `test-composer:threads:${scope.threadIds.join(",")}`;
   }
 }
 
@@ -1225,6 +1229,66 @@ function TestNewThreadComposer({
   );
 }
 
+function TestFollowUpComposer({
+  threadIds,
+  projectId,
+  environmentId,
+  providerId,
+  draftKey,
+  placeholder,
+  submitLabel,
+  destination,
+  executionControls,
+  steerable,
+  onSubmit,
+}: FollowUpComposerProps) {
+  const [text, setText] = useState("");
+  const submit = (mode: "queue-if-active" | "steer-if-active") => {
+    const submitted = text;
+    setText("");
+    void Promise.resolve(
+      onSubmit({
+        input: [{ type: "text", text: submitted, mentions: [] }],
+        mode,
+      }),
+    ).catch(() => setText(submitted));
+  };
+  return (
+    <div
+      data-testid="bb-follow-up-composer"
+      data-thread-ids={threadIds.join(",")}
+      data-project-id={projectId ?? ""}
+      data-environment-id={environmentId ?? ""}
+      data-provider-id={providerId ?? ""}
+      data-draft-key={draftKey ?? ""}
+    >
+      {destination}
+      <textarea
+        data-testid="bb-follow-up-composer-input"
+        placeholder={placeholder}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
+      {executionControls}
+      <button
+        type="button"
+        data-testid="bb-follow-up-composer-submit"
+        aria-label={submitLabel ?? "Send"}
+        onClick={() => submit("queue-if-active")}
+      />
+      {steerable ? (
+        <button
+          type="button"
+          data-testid="bb-follow-up-composer-steer"
+          onClick={() => submit("steer-if-active")}
+        >
+          Steer
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function TestProviderModelPicker({
   value,
   onChange,
@@ -1232,6 +1296,7 @@ function TestProviderModelPicker({
   allowProviderChange = true,
   align = "start",
   disabled,
+  mixed,
   className,
 }: ExperimentalProviderModelPickerProps) {
   const [draft, setDraft] = useState(value);
@@ -1272,6 +1337,7 @@ function TestProviderModelPicker({
       }
       data-disabled={disabled ? "true" : "false"}
       data-provider-change-allowed={allowProviderChange ? "true" : "false"}
+      data-mixed={mixed ? "true" : "false"}
       data-align={align}
       className={className}
     >
@@ -2043,6 +2109,7 @@ const testPluginSdkApp = {
   ),
   UrlLink: TestUrlLink,
   experimental_NewThreadComposer: TestNewThreadComposer,
+  experimental_FollowUpComposer: TestFollowUpComposer,
   experimental_VoiceInputTextarea: TestVoiceInputTextarea,
   experimental_ComposerRoot: TestComposerRoot,
   experimental_VoiceInputButton: TestVoiceInputButton,
@@ -3520,6 +3587,12 @@ export function renderSlot<
         options: terminalOptions,
       });
       return options.openTerminal?.(terminalOptions) ?? false;
+    },
+    experimental_toPluginManagement(pluginId) {
+      navigateCalls.push({
+        method: "experimental_toPluginManagement",
+        pluginId: pluginIdSchema.parse(pluginId),
+      });
     },
     experimental_toSettings(target) {
       assertTestSettingsTarget(target);

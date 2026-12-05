@@ -104,7 +104,7 @@ path, a private git or npm source, or a third-party marketplace report no name. 
 
 ## Development
 
-A source checkout needs Node.js 22.19 or newer and pnpm 9.15.0 on your `PATH`.
+A source checkout needs Node.js 22.19 or newer and pnpm 9.15.9 on your `PATH`.
 The repository's scripts and Turbo call `pnpm` directly, so running
 `corepack pnpm` without `corepack enable` fails with Turbo's "Unable to find
 package manager binary" error. Install dependencies once per checkout:
@@ -242,14 +242,6 @@ pnpm reset:all            # clear both production and dev states
 ```
 
 These reset commands prompt for confirmation before deleting anything.
-
-## Repository Overview
-
-See [Repository overview](docs/repository-overview.md) for the monorepo package and app map.
-
-## System Overview
-
-See [System overview](docs/system-overview.md) for runtime architecture, data model, and component boundaries.
 
 ## Further Reading
 

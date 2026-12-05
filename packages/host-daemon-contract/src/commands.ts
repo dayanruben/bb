@@ -203,6 +203,7 @@ export const hostDaemonContributedEnvEntrySchema = z
         .strict(),
     ]),
     reason: z.string(),
+    recordValue: z.boolean(),
   })
   .strict();
 export type HostDaemonContributedEnvEntry = z.infer<
@@ -230,9 +231,12 @@ const hostDaemonExistingThreadRuntimeContextSchema =
     providerThreadId: z.string().min(1),
   });
 
-const turnResumeContextSchema =
-  hostDaemonExistingThreadRuntimeContextSchema.omit({
+const turnResumeContextSchema = hostDaemonExistingThreadRuntimeContextSchema
+  .omit({
     options: true,
+  })
+  .extend({
+    providerThreadPrompted: z.boolean(),
   });
 
 const hostDaemonEnvironmentTargetSchema = z

@@ -14,6 +14,20 @@ question.
 [provider-bridge-protocol.md](provider-bridge-protocol.md). An entry without
 a "Docs:" line has no owning doc, so it keeps the essential contract itself.
 
+## Navigation panel query (`experimental_search`)
+
+`BbNavigate.toPluginPanel(path, { subPath, experimental_search, replace })`
+takes a serialized URLSearchParams string with or without its leading `?`.
+Navigation pushes by default, replaces on request and clears the query when
+omitted. The panel body and its page-title hook receive
+`PluginNavPanelProps.experimental_search` for that pane, with its leading `?` or undefined when absent. Panel
+identity and the percent-encoded `subPath` are independent of the query.
+Marketplace uses this for Browse filters and choosing a listing by source.
+
+Docs: `frontend-core-slots.md`, Plugin Guide → Full-page panels. Before
+stabilization, review query encoding, history and split focus restoration, and
+whether header/sidebar/tab consumers need the same pane-scoped value.
+
 ## Host paths (`@get-bb/plugin-sdk`)
 
 `experimental_normalizeHostPath(path)`,
@@ -181,8 +195,9 @@ highlight rule into `decorationSources`.
 
 `experimental_useComposerRenderer()` carries `input` (the surface, submission,
 typeahead, attachments, history, voice, sizing and collapse state, and bb's
-execution controls, handoff banner and compact-before-send chip, named so the
-composer chooses where they go) and host services (`threadLinks`,
+execution controls and compact-before-send chip, named so the composer
+chooses where they go, plus `destination`, which the composer must render)
+and host services (`threadLinks`,
 `clipboard`, `attachmentSrc`, app key dispatch, toasts). The composer's
 scope and draft key come from `useComposer().scope` and `.key`, which inside
 the box are bound to the box's host.
@@ -195,7 +210,20 @@ next queued message, stay with the host. `input.resolveMentionLink` says what cl
 pill does, opening attachment mentions and tiles in bb's viewer; core's
 timeline, the thread view's attachment opener and the composer share that
 opener. `input.maxHeight` caps the box where the host has limited room (the
-compact New thread home), so the host no longer measures the composer's DOM. `experimental_ComposerRoot` takes the composer's
+compact New thread home), so the host no longer measures the composer's DOM.
+`input.destination` (SDK 0.6.227) says where the message goes when that is
+not the box's own thread or the New thread screen: the handoff banner
+(`FollowUpPromptBox`) and the recipients row a plugin passes to
+`experimental_FollowUpComposer` (Bulk reply's). Unlike the controls above it
+is required output: a box that drops it leaves the user typing without
+knowing where Enter sends. It replaces `input.handoff`; `ComposerBox` still
+passes the same node as `handoff` for composers built against older SDKs,
+but the name is gone from the types and docs. Contract tests:
+`composer-contract.test.tsx` renders the follow-up composer against bb's
+composer and the minimal composer and checks the destination and its
+controls, and that `handoff` mirrors it. Stabilization: decide whether hosts
+should fall back to rendering `destination` outside a box that reports it
+cannot place it. `experimental_ComposerRoot` takes the composer's
 root element and its editor and does the wiring core used to ask each
 composer for: it publishes the editor to `useComposer()`, routes bb's and
 other plugins' composer commands, and registers pane focus and thread drops.
@@ -316,8 +344,8 @@ composer's `PluginComposerApi`, rebindable under
 `plugin:<plugin-id>/<command-id>` and sharing the `app.commands` id namespace.
 
 `scopes` takes the composer kinds of `ComposerCustomization.scopes`
-(`"thread"`, `"queued-message"`, `"new-thread"`; the sent-message editor
-reports `"thread"`), and `isAvailable(context)` gets the context `run` would
+(`"thread"`, `"queued-message"`, `"new-thread"`, `"threads"`; the
+sent-message editor reports `"thread"`), and `isAvailable(context)` gets the context `run` would
 get. Both feed the availability predicate of `useComposerCommand`
 (`apps/app/src/components/promptbox/composer-commands.tsx`), the hook bb's own
 `composer.focus` command registers through: out of scope, unavailable or
@@ -891,7 +919,8 @@ Registers one resolver per provider per plugin that returns up to 32
 environment entries for each session and turn, and for model catalog listing
 with a `null` thread and project. Each entry is a literal or a
 server-relative path the host expands. Conflicts resolve in plugin load
-order, and the values override the shell environment.
+order, and the values override the shell environment. `provider.env-resolved`
+events leave values out unless an entry sets `recordValue: true`.
 
 Docs: `providers.md`.
 
@@ -908,6 +937,9 @@ Docs: `providers.md`.
    stable machine-readable purpose beside it.
 6. Decide whether the context and entry types should stabilize with the method
    or remain experimental for a longer compatibility window.
+7. Confirm `recordValue` should stay a per-entry opt-in that defaults to
+   leaving the value out, and whether a `serverPath` value's server URL
+   belongs in the recorded value.
 
 ## Compatibility windows
 
@@ -1685,6 +1717,27 @@ Docs: `backend-sdk.md`.
 2. **Batch size.** 200 ids per request; callers chunk. Revisit if the
    attributes layer replaces per-registration reads.
 
+## `bb.experimental_experiment` (`@get-bb/plugin-sdk`)
+
+`bb.experimental_experiment(key)` is the server-side counterpart of
+`experimental_useExperiment`: whether the bb experiment `key` is on, false for
+unknown keys. A plugin reads it in its factory to decide what to register. bb
+remembers each key a factory read with the value it was given, and when a
+write to the experiments or to the `earlyAdopter` setting changes one of
+those values it reloads that plugin, so the plugin needs no listener and
+nothing is registered or removed outside a load. The first-party bb harness
+plugin reads `bbHarness` with it and registers nothing while it is off.
+
+**Audit before stabilizing.**
+
+1. **Reload as the change signal.** A reload stops what the plugin was
+   running (for a provider plugin, its running turns). Decide whether that is
+   the right cost for every experiment, or whether a listener is wanted too.
+2. **Key type.** Plain strings, as for `experimental_useExperiment`.
+3. **Reads after the factory.** A key first read later (in a handler) is
+   recorded too and a later change reloads the plugin; decide whether only
+   factory reads should count.
+
 ## `experimental_useExperiment` (`@get-bb/plugin-sdk/app`)
 
 `experimental_useExperiment(key)` returns whether the bb experiment `key` is
@@ -1714,7 +1767,7 @@ thread show`, `bb thread commands`, `bb thread options`, and `sdk.status`.
 It replaced the timeline's `summaryOnly` query, which built the whole latest
 page and dropped its rows; that parameter no longer exists.
 
-Docs: `backend-sdk.md`, `docs/timeline-pagination.md`.
+Docs: `backend-sdk.md`.
 
 **Audit before stabilizing.**
 
@@ -2452,6 +2505,17 @@ Docs: `frontend-hooks-and-ui.md`.
 4. Decide whether a nav panel should also declare a default terminal scope so
    the native "+ Terminal" button follows the page's worktree.
 
+## Installed plugin management (`BbNavigate.experimental_toPluginManagement`)
+
+`experimental_toPluginManagement(pluginId)` opens the host's management page
+for the given installed plugin, not the calling plugin's settings form or a
+marketplace listing. It takes an installed id, rejects malformed ids, and
+does not query the installed list or change plugin state. The SDK bridge and
+core's installed list share `openPluginManagement`, which uses the installed
+detail route builder. Docs: `frontend-navigation.md`. Before stabilizing,
+check whether callers need an href for ordinary anchor behavior or a result
+when an installation disappears between rendering and clicking.
+
 ## Thread, message and settings locations (`BbNavigate.experimental_toSettings`, `BbNavigate.experimental_threadHref`, `BbNavigate.experimental_settingsHref`, and `ExperimentalMessageMetadataContext.messageSeq`)
 
 `toThread(threadId, { messageSeq })` opens the thread's message link,
@@ -2595,7 +2659,7 @@ Docs: `backend-foundation.md`, `testing.md`.
     `experimental_declaredIconNames` options, the `experimental_hostRpcCalls`
     inspection list, the `experimental_emitHostWorkerExit` and
     `experimental_emitHostSignal` drivers, and `experimental_watchRpc(method,
-read)`, which runs a method's `experimental_whileWatched` producer as a
+    read)`, which runs a method's `experimental_whileWatched` producer as a
     client watch would and returns the unwatch function; plugin disposal aborts
     the watches still running, as the real host does. The Git plugin's server
     tests use it to check that ended turns cost nothing while no environment is
@@ -2931,6 +2995,28 @@ Before stabilization, audit:
   (bitcomplete/bb-plugins, brsbl/bb-plugins, IMPOSTOR15/bb-plugin-omp-subagents
   among them), so the rename is a breaking change.
 
+## `PluginProviderDeclaration.experimental_activeTurnDisplay`
+
+**Added experimental (2026-12-04).** How the timeline shows a provider's turn
+while it runs. `"rows"` (the default) is what every provider had before: each
+piece of work as it happens, consecutive work of one kind bundled into a row
+the timeline opens. `"rollup"` folds the work since the agent last spoke into
+one closed row titled with the row the agent is working on now. Only bb
+harness (`plugins/bb-harness/src/declaration.ts`) declares it. The server
+carries it on `ProviderInfo.activeTurnDisplay`; the app reads it from the
+provider list and passes `rollUpOpenStep` to `buildTimelineViewRows` while
+the thread runs.
+
+**Audit before stabilizing.**
+
+1. **A user choice.** `completedTurnDisplay` has a per-provider user setting
+   that wins over the declaration; this has none yet. Decide whether it
+   should, or whether `"rollup"` should become every provider's default.
+2. **The agent's own words.** An assistant message still closes the step, so
+   a model that writes a line before each tool call shows that line and one
+   rolled-up row per call. Decide whether short interim messages should fold
+   into the roll-up too.
+
 ## `bb.providers.register` (`experimental_bridgeOptions`, `experimental_visibility`, and the `experimental_providerBridge` artifact export)
 
 **Kept experimental (2026-08-22).** `bb.providers.register` and the
@@ -2964,7 +3050,7 @@ Docs: `providers.md`, [provider-plugin-api.md](provider-plugin-api.md) §1–2.
    be pruned on write.
 2. **Icon URL shape.** A path or declared icon is snapshotted at registration
    and served from `/api/v1/system/providers/<id>/logo` (with `?h=<icon
-hash>` when the icon has one); a host glyph name
+   hash>` when the icon has one); a host glyph name
    yields a null `logoUrl` and no server-side resolution. Decide whether the
    host should resolve declared glyph names for providers the way it does for
    plugin branding, and decide the logo route's cache policy, before either
@@ -3115,6 +3201,45 @@ Docs: `testing.md`.
    division, and a `<` in a `.tsx` expression position is tried as JSX and
    falls back when no closing tag matches. Decide whether a full parser is
    owed before the scan is a promise.
+
+## `experimental_sandboxTempDir` (`@get-bb/plugin-sdk/testing/vitest-global-setup`)
+
+The subpath's default export is a Vitest `globalSetup` that calls
+`experimental_sandboxTempDir()`. It points `TMPDIR`, `TEMP` and `TMP` at a
+fresh `bb-vt-*` directory under `os.tmpdir()`, and `GIT_CONFIG_GLOBAL` at an
+empty `gitconfig` file inside it so a developer's Git settings, such as
+signing, cannot break Git commands that tests run. Its teardown restores the
+four variables, awaits each `beforeRemove(sandboxPath)` callback, and deletes
+the directory. Teardown runs in Vitest's main process. Vitest stops workers with
+SIGTERM, so worker `exit` handlers never run; deleting the sandbox from the
+main process still removes what workers leave in `os.tmpdir()`, including the
+`createFakePluginHost` storage directories of hosts that were never disposed. Nested setups in one process share one
+sandbox through a `Symbol.for` key on `globalThis`, and the last teardown
+removes it.
+
+Core uses the same path. The root `vitest.global-tmpdir.ts`, which
+`defineWorkspaceTestConfig` installs for workspace suites, calls
+`experimental_sandboxTempDir({ beforeRemove: killProcessesReferencingPath })`.
+Every first-party plugin whose suite does not use `defineWorkspaceTestConfig`
+names the subpath in `test.globalSetup`.
+
+Docs: `testing.md`.
+
+**Audit before stabilizing.**
+
+1. **Runner coupling.** The default export follows Vitest's `globalSetup`
+   contract. Decide whether other runners need an entry, or whether the named
+   function is enough for them.
+2. **Environment scope.** The sandbox owns `GIT_CONFIG_GLOBAL` as well as
+   the temp dir variables. Decide whether more global tool configuration
+   belongs in it, and whether the name should say more than temp dir.
+3. **Removal failures.** Teardown throws when the sandbox cannot be deleted
+   after retries, which fails the run. On Windows a lingering child process
+   can hold a file open. Decide whether the SDK should sweep such processes
+   itself, as core's `beforeRemove` does, instead of leaving it to callers.
+4. **Path length.** The sandbox adds `bb-vt-XXXXXX` to every temp path, which
+   counts toward Windows' 260-character limit. Confirm that the prefix stays
+   short enough for git-heavy suites.
 
 ## `experimental_trackChildProcesses`, `experimental_createProcessLifeline` and `experimental_createDescendantPipe` (`@get-bb/plugin-sdk/testing`)
 
@@ -3467,8 +3592,13 @@ Docs: `frontend-renderer-slots.md`, `frontend-components.md`.
 
 bb's execution picker as a controlled
 `{ providerId, model, reasoningLevel, serviceTier? }` component. It has
-optional host/environment `routing`, `allowProviderChange`, `align` and
-`disabled`, and the composer's catalog and normalization policy.
+optional host/environment `routing`, `allowProviderChange`, `align`,
+`disabled` and `mixed`, and the composer's catalog and normalization policy.
+`mixed` (SDK 0.6.227) shows "Mixed" with no model checked and hides
+reasoning and speed until the user picks a model, for a picker that stands
+for several threads with different settings; the picker reports nothing
+until that pick. Bulk reply is the caller; core's `ModelReasoningPicker`
+takes the same flag.
 
 Docs: `frontend-components.md`.
 
@@ -3497,6 +3627,9 @@ Docs: `frontend-components.md`.
 5. **Scope.** Validate settings and compact-form usage in external plugins,
    especially whether they need an explicit loading/error callback. Tasks and
    Automations currently rely on the picker-owned loading/error UI.
+6. **Mixed.** One flag stands for "these threads' model, reasoning or speed
+   differ". Confirm a caller never needs to keep a shared model while only
+   reasoning differs, which this cannot express.
 
 ## `experimental_PermissionModePicker` (`@get-bb/plugin-sdk/app`)
 
@@ -3630,6 +3763,46 @@ Docs: `frontend-components.md`.
    the personal-project id with a `personal` workspace. Confirm unconditional
    project switching is right for embedded plugin workflows, rather than
    adding an explicit project-locking policy.
+
+## `experimental_FollowUpComposer` (`@get-bb/plugin-sdk/app`)
+
+SDK 0.6.227. The host-owned composer box for a message to threads that
+already exist: bb's `ComposerBox` with mentions, slash commands, attachments
+(when `projectId` is set), voice, prompt history, other plugins' composer
+customizations, a plugin-supplied `destination` row and `executionControls`,
+and an optional steer action (`steerable`); with it, Enter queues or steers
+per the user's `steerActiveThreadOnEnter` setting, as `FollowUpPromptBox`
+does for a running thread. It calls
+`onSubmit({ input, mode, sendAt?, pluginSubmission? })`, each field in the
+shape `bb.sdk.threads.send` takes, and the plugin sends it to whichever
+threads it chooses. The draft persists under `draftKey`, scoped to the
+plugin; the box clears it on submit and puts it back when `onSubmit`
+rejects. Other plugins see the composer scope
+`{ kind: "threads", threadIds, projectId, environmentId }`; Drafts and Send
+later opt in to it, so their send-menu rows reach the plugin's `onSubmit`.
+
+**Core callers.** `PluginFollowUpComposer` renders `FollowUpComposerBox`,
+which wraps the same `ComposerBox`, `ComposerExtensionHost` and
+`ComposerBannersSlot` the thread and New thread composers use. Core has no
+multi-thread compose surface of its own; Bulk reply (`plugins/bulk-reply`) is
+the caller. `composer-contract.test.tsx` runs the box through the whole
+composer contract table next to bb's own surfaces.
+
+Docs: `frontend-components.md`.
+
+**Audit before stabilizing.**
+
+1. **Request shape.** Confirm `FollowUpRequest` should stay a subset of
+   `threads.send`'s request rather than the full request, and that per-thread
+   execution settings belong to the caller (`experimental_ProviderModelPicker`
+   in `executionControls`) rather than the box.
+2. **Scope.** The `"threads"` scope carries ids and the shared project and
+   environment. Decide whether plugins need more (shared provider, a label)
+   and whether existing scope-filtered contributions should opt in by
+   default.
+3. **Failure contract.** A rejected `onSubmit` restores the draft; the box
+   shows no error of its own. Confirm callers should report failures
+   themselves.
 
 ## `app.slots.experimental_appOverlay` (`@get-bb/plugin-sdk/app`)
 
@@ -4907,7 +5080,7 @@ Requires SDK 0.6.178.
 
 - **Surface:** `experimental_makeActionContext(overrides?: Partial<ExperimentalPluginActionContext>): ExperimentalActionContextFixture`,
   a complete `ExperimentalPluginActionContext` plus `calls:
-ExperimentalActionContextCall[]` (`{ member, args }`). Defaults record each
+  ExperimentalActionContextCall[]` (`{ member, args }`). Defaults record each
   call: `threadRequests` methods resolve, `composer` is null, `navigate` methods return
   false except `experimental_threadHref` and `experimental_settingsHref`,
   which return the test harness's paths (`/threads/<id>#msg=<seq>`,
@@ -5286,12 +5459,19 @@ still hydrate it. `detail-limit` means that read exceeded its byte budget.
 ## Document Markdown (`MarkdownProps.experimental_document`)
 
 The Markdown component accepts explicit `{ target, rootPath, threadId }`
-document context. `target` is a workspace or thread-storage live-file
-identity, and `rootPath` is its resolved root. Relative links and images
-resolve from the document's directory within that root. Thread-storage targets
-must name the same thread. Malformed context never falls back to the ambient
-workspace. Omitting it keeps message routing.
+document context. For a workspace or thread-storage target, pass its resolved
+root and a thread id. Relative links and images resolve from the document's
+directory within that root. Thread-storage targets must name the same thread.
 
+For a host document such as an installed skill, pass `threadId: null`, the
+skill directory as `rootPath`, and `target: { kind: "host", hostId, path }`
+with the absolute path of the selected document inside that directory. Only
+image paths lexically inside the root are rewritten to host file URLs. This
+is a routing rule, not a filesystem access grant. bb does not install a
+local-file link opener or route other media to that host. Malformed context
+never falls back to the ambient workspace. Omitting context keeps message routing.
+
+Docs: `frontend-components.md`, Plugin Guide → Host components.
 Stabilize after plugin consumers verify nested paths, source identity, missing
 files, containment and line locations.
 
@@ -5621,8 +5801,44 @@ re-enroll an existing machine.
 
 Docs: `backend-machines.md`, `backend-sdk.md`.
 
+`experimental_create({ machineProviderId, inputs, ownerThreadId })` makes the
+machine for a thread: core records the thread on the machine (`Host.ownerThreadId`),
+marks it ephemeral when its provider is, and gives it the lifetime of a machine
+the picker starts for a thread. It stays while that thread is neither archived
+nor deleted (or still has a turn running), a machine still being created is
+cancelled when the thread is archived or deleted, and a created one is removed
+through its provider at once then. Unarchiving does not bring it back.
+`ownerThreadId: null` or absent keeps the machine until it is deleted. It
+refuses a thread that does not exist or is archived or deleted.
+`hosts.list({ ownerThreadId })` returns only the machines made for that thread.
+
+`environments.experimental_create({ ..., hold: "thread", threadId })` makes an
+environment the thread holds (`heldBy: "thread:<threadId>"`) without binding the
+thread to it. The hold counts exactly as a thread's own environment does: while
+the thread is neither archived nor deleted the environment does not retire;
+after that it gets its provider's `retireGraceMs` and is removed, and an
+unarchive inside the grace keeps it. An environment still being created is
+cancelled at archive. Other threads may join it. The same call takes
+`machine: { type: "new", machineProviderId, inputs }` instead of `hostId`, or a
+composition id as `provider.id`, and then starts the machine first, owned by the
+same thread (or standing, with `hold: "user"`), and clones the project there
+when the provider needs its checkout. `wait: true` resolves when the
+environment is ready. `environments.list({ heldBy: "thread:<threadId>" })`
+lists what a thread holds.
+
+Core callers: the bundled bb harness plugin passes the calling thread as
+`ownerThreadId` and as the `thread` holder when a script names neither, fills
+`projectId` with the thread's project, and lists what the thread made (its
+machines and its environments) with its `thread_environments` tool. The
+bundled Modal sandbox plugin counts an owner thread's running turn as use of
+its machine before pausing it.
+
 Before stabilizing, verify creation cancellation through host removal,
 same-host restoration, serialized removal, plugin callers and UI/CLI parity.
+For thread ownership: settle whether machine credentials may create one for
+their own thread, whether a thread-held environment should be restorable like
+a thread's own after removal, and whether `environments.experimental_create`
+with a new machine should report the machine's launch log.
 The enrollment command requires expiry/removal, credential authorization and
 transcript-redaction coverage.
 
@@ -6460,7 +6676,7 @@ own value, so plugins built against the old constant keep working.
 ## Lazy components (`experimental_lazy`, `ExperimentalLazyComponent`)
 
 - **Surface:** `experimental_lazy<T extends ComponentType<any>>(load: () => Promise<{ default: T }>): ExperimentalLazyComponent<ComponentProps<T>>` on `@get-bb/plugin-sdk/app`, the same loader shape as `React.lazy`. The result is a component function to pass straight to a slot's `component` field.
-- **Behavior:** the component's code loads from its own chunk. bb downloads and evaluates it on the preload tier once startup settles (after plugin frontends load), so a later first render is synchronous. Stacking hosts (Info rows and sections, context card rows and sections, context segments, the rail, settings, setup-guide and homepage sections, thread header rows) reveal an entry only once every entry above it is ready and hold entries below a loading one for at most 3 seconds; after that they show what is ready, and the late entry is inserted in its place when it arrives, which can move the entries below it once. The hosts find lazy components through `PLUGIN_APP_COMPONENT_FIELDS` (`packages/plugin-sdk/src/internal/plugin-app-component-fields.ts`), the typed list of component fields every slot kind declares. Lazy parts the restored screen shows (a plugin's settings sections on its settings page, its nav panel on its own page, a thread's open right-panel tab, or the Info tab's rows and sections) start loading as soon as their plugin registers, and a plugin named by one fetches its lazy chunks with its entry; a plugin's own page or settings page publishes once the parts it shows load, bounded by the same 3 seconds. Download failures retry twice (500 ms, 1.5 s); a final failure crashes the slot into `onCrash`. `bb plugin build` writes each dynamic import as a chunk under `dist/chunks/`, makes each dynamic import start the host-loaded runtime slots its chunk needs (such as the diff viewer) together with the chunk download, and stamps `artifactFormatVersion: 2`, which older bb versions refuse. The test harness loads the chunk when `experimental_lazy` is called. Docs: frontend-registration.md ("Loading a surface's code when it first renders"), quickstart.md; app internals in [ui-code-splitting.md](ui-code-splitting.md).
+- **Behavior:** the component's code loads from its own chunk. bb downloads and evaluates it on the preload tier once startup settles (after plugin frontends load), so a later first render is synchronous. Stacking hosts (Info rows and sections, context card rows and sections, context segments, the rail, settings, setup-guide and homepage sections, thread header rows) reveal an entry only once every entry above it is ready and hold entries below a loading one for at most 3 seconds; after that they show what is ready, and the late entry is inserted in its place when it arrives, which can move the entries below it once. The hosts find lazy components through `PLUGIN_APP_COMPONENT_FIELDS` (`packages/plugin-sdk/src/internal/plugin-app-component-fields.ts`), the typed list of component fields every slot kind declares. Lazy parts the restored screen shows (a plugin's settings sections on its settings page, its nav panel on its own page, a thread's open right-panel tab, or the Info tab's rows and sections) start loading as soon as their plugin registers, and a plugin named by one fetches its lazy chunks with its entry; a plugin's own page or settings page publishes once the parts it shows load, bounded by the same 3 seconds. Download failures retry twice (500 ms, 1.5 s); a final failure crashes the slot into `onCrash`. `bb plugin build` writes each dynamic import as a chunk under `dist/chunks/`, makes each dynamic import start the host-loaded runtime slots its chunk needs (such as the diff viewer) together with the chunk download, and stamps `artifactFormatVersion: 2`, which older bb versions refuse. The test harness loads the chunk when `experimental_lazy` is called. Docs: frontend-registration.md ("Loading a surface's code when it first renders"), quickstart.md.
 - **Core callers:** `lazyComponent` in `apps/app/src/lib/lazy-component.tsx` is the one implementation: `pluginSdkAppImplementation` serves it to plugin bundles and `apps/app/src/lib/core-plugin-sdk-app.ts` binds it for core contributions. It is a `defineSplit` preload-tier split registered in `apps/app/src/lib/lazy-parts.ts`, whose `useOrderedReveal` every stacking host uses. Core contribution caller: `apps/app/src/core-contributions/thread-outline.tsx` (the rail outline), whose lazy part the thread route starts alongside the thread view through `apps/app/src/lib/core-contribution-parts.ts`. Bundled plugin callers: Git (Diff tab, commit dialog), Automations (panel, thread Info section), Account Pooler and bb connect (settings and setup-guide sections). Tests: `lazy-parts.test.tsx`, `plugin-app-component-fields.test.ts`, `plugin-frontend-load-order.test.ts`, `build-plugin-app.test.ts`, `plugin-app-bundle.test.ts`, `plugin-update.test.ts`.
 - **Stabilization:** whether the 3-second bound should differ per host and whether hosts should show a placeholder while they hold. Then rename project-wide and remove this entry.
 

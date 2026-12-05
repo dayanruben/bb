@@ -1942,6 +1942,7 @@ describe("Account Pool plugin", () => {
         name: "ANTHROPIC_BASE_URL",
         value: { serverPath: "/api/v1/plugins/account-pool/http" },
         reason: "Routed through the Account Pooler hub",
+        recordValue: true,
       },
       {
         name: "ANTHROPIC_AUTH_TOKEN",
@@ -1949,22 +1950,31 @@ describe("Account Pool plugin", () => {
         reason: "Account Pooler hub token for this machine",
       },
       {
+        name: "ANTHROPIC_CUSTOM_HEADERS",
+        value: `x-bb-account-pool-token: ${fixture.key}`,
+        reason:
+          "A remote machine's bb proxy replaces Authorization with its host key, so the hub reads this machine's token from its own header",
+      },
+      {
         name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
         value: "1",
         reason:
           "Claude Code otherwise refreshes this machine's own Claude login while routed, which can spend its single-use refresh token and sign it out",
+        recordValue: true,
       },
       {
         name: "ENABLE_TOOL_SEARCH",
         value: "true",
         reason:
           "Claude Code turns tool search off behind a custom base URL; the hub forwards tool_reference blocks",
+        recordValue: true,
       },
       {
         name: "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
         value: "1",
         reason:
           "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
+        recordValue: true,
       },
       {
         name: "BB_CLAUDE_MODELS_URL",
@@ -1973,11 +1983,13 @@ describe("Account Pool plugin", () => {
         },
         reason:
           "Claude Code lists only its cached models behind a custom base URL; bb lists the pooled accounts' models from the hub",
+        recordValue: true,
       },
       {
         name: "BB_ACCOUNT_POOL_PARENT_URL",
         value: { serverPath: "/api/v1/plugins/account-pool/http" },
         reason: "Account Pooler hub for nested bb servers on this machine",
+        recordValue: true,
       },
       {
         name: "BB_ACCOUNT_POOL_PARENT_TOKEN",
@@ -1985,6 +1997,20 @@ describe("Account Pool plugin", () => {
         reason: "Account Pooler hub token for this machine",
       },
     ]);
+    const remoteHostRequest = await fixture.host.harness.behavior.fetchHttp(
+      "POST",
+      "/v1/messages",
+      {
+        headers: {
+          authorization: "Bearer remote-machine-host-key",
+          "x-bb-account-pool-token": fixture.key,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ model: "claude-opus-4", messages: [] }),
+      },
+    );
+    expect(remoteHostRequest.status).toBe(200);
+    await remoteHostRequest.text();
     await expect(
       fixture.host.harness.behavior.resolveProviderEnvHealth("claude-code", {
         hostId: "host-one",
@@ -2104,6 +2130,7 @@ describe("Account Pool plugin", () => {
         name: "CODEX_OPENAI_BASE_URL",
         value: { serverPath: "/api/v1/plugins/account-pool/http/v1" },
         reason: "Routed through the Account Pooler hub",
+        recordValue: true,
       },
       {
         name: "CODEX_POOL_AUTH_TOKEN",
@@ -2145,6 +2172,7 @@ describe("Account Pool plugin", () => {
       value: "1",
       reason:
         "Claude Code uses a 5-minute prompt cache behind a custom base URL; subscription accounts get the 1-hour cache Claude Code uses for a direct subscription login",
+      recordValue: true,
     });
     await fixture.host.harness.behavior.callRpc("account.disable", {
       id: subscription.id,
@@ -8614,6 +8642,7 @@ describe("Account Pool nested proxy", () => {
     claude: [
       "ANTHROPIC_BASE_URL",
       "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_CUSTOM_HEADERS",
       "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
       "BB_CLAUDE_MODELS_URL",
     ],
@@ -8630,6 +8659,7 @@ describe("Account Pool nested proxy", () => {
       value: "",
       reason:
         "Account Pooler is isolated from the parent bb server's pool on this instance",
+      recordValue: true,
     }));
 
   it.each([
@@ -8689,6 +8719,7 @@ describe("Account Pool nested proxy", () => {
     expect(envNames(entries)).toEqual([
       "ANTHROPIC_BASE_URL",
       "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_CUSTOM_HEADERS",
       "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
       "ENABLE_TOOL_SEARCH",
       "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",

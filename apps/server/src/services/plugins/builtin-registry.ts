@@ -8,6 +8,7 @@ export interface BundledPluginDefinition {
   pluginId: string;
   autoInstall: boolean;
   defaultEnabled: boolean;
+  buildsFromSource?: boolean;
 }
 
 export interface BundledPluginRegistration extends BundledPluginDefinition {
@@ -131,6 +132,12 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: true,
   },
   {
+    name: "bb-harness",
+    pluginId: "bb--harness",
+    defaultEnabled: true,
+    buildsFromSource: true,
+  },
+  {
     name: "provider-usage",
     pluginId: "bb--provider-usage",
     defaultEnabled: true,
@@ -186,6 +193,16 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: true,
   },
   {
+    name: "marketplace",
+    pluginId: "bb--marketplace",
+    defaultEnabled: true,
+  },
+  {
+    name: "skills",
+    pluginId: "bb--skills",
+    defaultEnabled: true,
+  },
+  {
     name: "navigation",
     pluginId: "navigation",
     defaultEnabled: true,
@@ -203,6 +220,11 @@ export const BUILTIN_PLUGINS = [
   {
     name: "scheduled-send",
     pluginId: "scheduled-send",
+    defaultEnabled: true,
+  },
+  {
+    name: "bulk-reply",
+    pluginId: "bulk-reply",
     defaultEnabled: true,
   },
   {
