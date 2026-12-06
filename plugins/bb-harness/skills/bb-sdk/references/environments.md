@@ -149,6 +149,8 @@ Returns: `{ id: string; name: string | null; projectId: string; hostId: string; 
 
 ## environments.list
 
+A page of the environments that match every filter given; `limit`, the page size, is required. `heldBy` is `"user"`, `"plugin:<pluginId>"` or `"thread:<threadId>"`. Destroyed environments are listed only with `status: "destroyed"`.
+
 `args`:
 
 ```ts
@@ -188,9 +190,9 @@ Returns: `{ machineProviderId: string | null; id: string; displayName: string; d
 {
   environmentId: string;
   folders?: "extra" | "main";
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   query?: string;
 }
 ```
@@ -280,9 +282,9 @@ Returns: `{ id: string; name: string | null; projectId: string; hostId: string; 
 {
   environmentId: string;
   folders?: "extra" | "main";
-  includeDirectories: "false" | "true";
-  includeFiles: "false" | "true";
-  limit?: string;
+  includeDirectories: boolean | "false" | "true";
+  includeFiles: boolean | "false" | "true";
+  limit?: string | number;
   query?: string;
 }
 ```

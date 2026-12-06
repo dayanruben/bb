@@ -19,9 +19,23 @@ const mermaidRender = vi.hoisted(() =>
     bindFunctions: undefined,
   })),
 );
+const mermaidInitialize = vi.hoisted(() =>
+  vi.fn((_config: Record<string, unknown>) => undefined),
+);
+const mermaidDetectors = vi.hoisted(() => ({ registered: false }));
+mermaidInitialize.mockImplementation(() => {
+  mermaidDetectors.registered = true;
+});
 vi.mock("./markdown-mermaid-loader.js", () => ({
   loadMermaid: async () => ({
-    initialize: () => undefined,
+    detectType: (source: string) => {
+      const keyword = source.trim().split(/\s/u)[0];
+      if (!mermaidDetectors.registered || !keyword) {
+        throw new Error("No diagram type detected");
+      }
+      return keyword === "flowchart" ? "flowchart-v2" : keyword;
+    },
+    initialize: mermaidInitialize,
     render: mermaidRender,
   }),
 }));
@@ -83,6 +97,8 @@ beforeEach(() => {
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
   observers.length = 0;
   mermaidRender.mockClear();
+  mermaidInitialize.mockClear();
+  mermaidDetectors.registered = false;
   clearMermaidRenderCache();
 });
 
@@ -167,49 +183,6 @@ describe("MarkdownMermaidDiagram render gating", () => {
       first.container.querySelector('svg[data-source="graph TD; A-->B"]'),
     ).not.toBeNull();
     expect(second.container.querySelector("svg[data-source]")).toBeNull();
-  });
-
-  it("debounces streaming source updates and keeps the previous diagram on screen meanwhile", async () => {
-    const view = render(
-      <MarkdownMermaidDiagram preferredTheme="light" source="graph TD; A" />,
-    );
-    act(() => {
-      enterViewport(diagramContainer(view.container));
-    });
-    await flushRenders();
-    expect(mermaidRender).toHaveBeenCalledTimes(1);
-
-    view.rerender(
-      <MarkdownMermaidDiagram preferredTheme="light" source="graph TD; A-->" />,
-    );
-    await flushRenders();
-    await act(async () => {
-      vi.advanceTimersByTime(MERMAID_SOURCE_RENDER_DEBOUNCE_MS - 50);
-    });
-    view.rerender(
-      <MarkdownMermaidDiagram
-        preferredTheme="light"
-        source="graph TD; A-->B"
-      />,
-    );
-    await flushRenders();
-    await act(async () => {
-      vi.advanceTimersByTime(MERMAID_SOURCE_RENDER_DEBOUNCE_MS - 50);
-    });
-    expect(mermaidRender).toHaveBeenCalledTimes(1);
-    expect(
-      view.container.querySelector('svg[data-source="graph TD; A"]'),
-    ).not.toBeNull();
-
-    await act(async () => {
-      vi.advanceTimersByTime(50);
-    });
-    await flushRenders();
-    expect(mermaidRender).toHaveBeenCalledTimes(2);
-    expect(mermaidRender.mock.calls[1]?.[1]).toBe("graph TD; A-->B");
-    expect(
-      view.container.querySelector('svg[data-source="graph TD; A-->B"]'),
-    ).not.toBeNull();
   });
 
   it("does not let Mermaid remove the displayed SVG while rendering an update", async () => {

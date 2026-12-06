@@ -69,7 +69,7 @@ Open http://127.0.0.1:4500/setup/<token> to make the owner's account.
 ## Work on it
 
 This folder is a pnpm workspace of its own, apart from the repository's root workspace, with its
-own lockfile. It needs Node 24 and pnpm 11. Run pnpm only from inside this folder.
+own lockfile. It needs Node 24 and pnpm 12. Run pnpm only from inside this folder.
 
 ```
 pnpm install
@@ -113,6 +113,7 @@ The package's name is in one place, `package/package.json`; its command is the s
 - [docs/app-page.md](docs/app-page.md): an app's page, with `@bb-box/ui` and app-kit's React hooks
 - [docs/what-is-left.md](docs/what-is-left.md): what bb box does not do yet, against the plan
 - [docs/installing-apps.md](docs/installing-apps.md): how the set of apps changes while it runs, and the steps to build it
+- [docs/restyle.md](docs/restyle.md): the restyle, bb box in the look of BB (the brief now)
 
 This folder follows the repository's formatting: the same `oxfmt` version and options as the
 root (80 columns, Markdown included), so the root's format check and `pnpm format:check` here

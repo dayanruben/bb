@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { Editor } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
-import TableCell from "@tiptap/extension-table-cell";
-import TableHeader from "@tiptap/extension-table-header";
-import TableRow from "@tiptap/extension-table-row";
-import TaskItem from "@tiptap/extension-task-item";
+import { TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
+import { TaskItem } from "@tiptap/extension-list";
 import { Markdown } from "tiptap-markdown";
 import {
   MarkdownLink,

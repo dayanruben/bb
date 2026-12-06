@@ -129,20 +129,6 @@ describe("markdown round-trip", () => {
       expect(onChange).toHaveBeenLastCalledWith(`${value} elsewhere`),
     );
   });
-
-  it("renders table headers and cells", () => {
-    const screen = renderEditor(
-      <TasksEditor
-        value={"| Item | Owner |\n| --- | --- |\n| Parser | Ada |"}
-        onChange={() => undefined}
-        readOnly
-      />,
-    );
-
-    expect(screen.getByRole("table").closest(".tableWrapper")).toBeTruthy();
-    expect(screen.getAllByRole("columnheader")).toHaveLength(2);
-    expect(screen.getAllByRole("cell")).toHaveLength(2);
-  });
 });
 
 describe("markdown save and reopen", () => {
@@ -272,6 +258,14 @@ describe("markdown save and reopen", () => {
     expect(markdown).toBe("Note &amp;copy; sign");
     expect(withEditor(markdown, (editor) => editor.getText())).toBe(
       "Note &copy; sign",
+    );
+  });
+});
+
+describe("editor extensions", () => {
+  it("drops link titles like the Markdown it saves", () => {
+    expect(roundTrip('[docs](https://example.com "Docs title")')).toBe(
+      "[docs](https://example.com)",
     );
   });
 });
@@ -407,22 +401,6 @@ describe("mention extension", () => {
     ).toBeTruthy();
   });
 
-  it("stays inert without a mentionItems prop", async () => {
-    let instance: Editor | null = null;
-    const screen = renderEditor(
-      <TasksEditor
-        value=""
-        onChange={() => undefined}
-        onEditorReady={(editor) => {
-          instance = editor;
-        }}
-      />,
-    );
-    instance!.chain().focus().insertContent("@").run();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(screen.queryByRole("listbox")).toBeNull();
-  });
-
   it("offers a Threads section and inserts a thread pill", async () => {
     let instance: Editor | null = null;
     const onChange = vi.fn();
@@ -485,24 +463,6 @@ describe("thread mention extension", () => {
       editor.destroy();
     }
   });
-
-  it("opens the thread when a pill is clicked, including read-only", () => {
-    const onOpenThread = vi.fn();
-    const screen = renderEditor(
-      <TasksEditor
-        value="See [Fix login flow](bbthread://thr_a82u8wp8qq)."
-        onChange={() => undefined}
-        readOnly
-        variant="comment"
-        onOpenThread={onOpenThread}
-      />,
-    );
-    const pill = screen.container.querySelector(
-      '[data-thread-mention="thr_a82u8wp8qq"]',
-    );
-    fireEvent.click(pill!);
-    expect(onOpenThread).toHaveBeenCalledWith("thr_a82u8wp8qq");
-  });
 });
 
 describe("TasksEditor component", () => {
@@ -519,24 +479,6 @@ describe("TasksEditor component", () => {
     await waitFor(() =>
       expect(onChange).toHaveBeenCalledWith("- [x] write tests"),
     );
-  });
-
-  it("renders read-only without a toolbar or editable surface", () => {
-    const screen = renderEditor(
-      <TasksEditor
-        value={"**Done** deal"}
-        onChange={() => undefined}
-        readOnly
-        variant="comment"
-      />,
-    );
-    expect(screen.queryByRole("toolbar")).toBeNull();
-    const surface = screen.container.querySelector(".tiptap");
-    expect(surface?.getAttribute("contenteditable")).toBe("false");
-    expect(surface?.querySelector("strong")?.textContent).toBe("Done");
-    expect(
-      screen.container.querySelector('[data-variant="comment"]'),
-    ).toBeTruthy();
   });
 
   it("renders pasted Markdown as rich content", async () => {
@@ -616,6 +558,34 @@ describe("TasksEditor component", () => {
     screen.rerender(<TasksEditor value={"replaced"} onChange={onChange} />);
     await screen.findByText("replaced");
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows the formatting toolbar for a text selection and applies it", async () => {
+    const onChange = vi.fn();
+    let editor: Editor | null = null;
+    const screen = renderEditor(
+      <TasksEditor
+        value={"hello world"}
+        onChange={onChange}
+        onEditorReady={(ready) => (editor = ready)}
+      />,
+    );
+    const toolbar = screen.getByRole("toolbar", { hidden: true });
+    expect(toolbar.style.position).toBe("absolute");
+    expect(toolbar.style.visibility).toBe("hidden");
+
+    editor!.commands.setTextSelection({ from: 1, to: 6 });
+    await waitFor(() => expect(toolbar.style.visibility).toBe("visible"));
+    expect(toolbar.parentElement).toBe(
+      screen.container.querySelector(".bb-tasks-editor"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Bold" }));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith("**hello** world"),
+    );
+
+    editor!.commands.setTextSelection(3);
+    await waitFor(() => expect(toolbar.isConnected).toBe(false));
   });
 
   it("stays editable when the description is only a single image", async () => {

@@ -124,6 +124,11 @@
       "types": "./src/components/ui/icon.tsx",
       "default": "./src/components/ui/icon.tsx"
     },
+    "./machine-icon": {
+      "source": "./src/components/ui/machine-icon.tsx",
+      "types": "./src/components/ui/machine-icon.tsx",
+      "default": "./src/components/ui/machine-icon.tsx"
+    },
     "./icon-extended": {
       "source": "./src/components/ui/icon-extended.tsx",
       "types": "./src/components/ui/icon-extended.tsx",
@@ -623,6 +628,11 @@
       "source": "./src/lib/plugin-browse.ts",
       "types": "./src/lib/plugin-browse.ts",
       "default": "./src/lib/plugin-browse.ts"
+    },
+    "./archive-icon": {
+      "source": "./src/components/ui/archive-icon.ts",
+      "types": "./src/components/ui/archive-icon.ts",
+      "default": "./src/components/ui/archive-icon.ts"
     }
   },
   "scripts": {
@@ -642,9 +652,9 @@
     "@bb/fuzzy-match": "workspace:*",
     "@bb/thread-view": "workspace:*",
     "@get-bb/plugin-sdk": "workspace:*",
-    "@hugeicons/core-free-icons": "~4.3.4",
+    "@hugeicons/core-free-icons": "~4.4.0",
     "@hugeicons/react": "^1.1.10",
-    "@pierre/diffs": "~1.2.12",
+    "@pierre/diffs": "~1.7.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "tailwind-merge": "^3.7.3",
@@ -659,7 +669,7 @@
     "@radix-ui/react-slot": "^1.2.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "sonner": "^1.7.4",
+    "sonner": "^2.0.8",
     "vaul": "^1.1.2"
   },
   "devDependencies": {
@@ -708,9 +718,9 @@
     "react-day-picker": "^10.0.2",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.92.0",
-    "react-resizable-panels": "^2.1.9",
-    "recharts": "^2.15.4",
-    "sonner": "^1.7.4",
+    "react-resizable-panels": "^4.27.1",
+    "recharts": "^3.11.3",
+    "sonner": "^2.0.8",
     "tsrs": "0.18.0-ts7.1.0-dev.20260929",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vaul": "^1.1.2",

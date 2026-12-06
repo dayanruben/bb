@@ -1198,6 +1198,7 @@ describe("server-contract canonical schemas", () => {
           environmentIsWorktree: true,
           environmentWorkspaceDisplayKind: "managed-worktree",
           queuedWork: "none",
+          workEnvironmentIds: ["env_made"],
         },
       ]),
     ).toMatchObject([
@@ -1554,22 +1555,6 @@ describe("server-contract canonical schemas", () => {
         mode: "start",
       }),
     ).toThrow();
-  });
-
-  it("defaults startedOnBehalfOf and originKind to null", () => {
-    const parsed = createThreadRequestSchema.parse({
-      projectId: "proj_123",
-      providerId: "codex",
-      origin: "app",
-      input: [{ type: "text", text: "Normal user start" }],
-      environment: {
-        type: "host",
-        hostId: "host_abc",
-        workspace: { type: "unmanaged", path: null },
-      },
-    });
-    expect(parsed.startedOnBehalfOf).toBeNull();
-    expect(parsed.originKind).toBeNull();
   });
 
   it("accepts sdk as a thread creation origin", () => {

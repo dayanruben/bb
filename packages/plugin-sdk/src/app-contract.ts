@@ -1589,7 +1589,15 @@ export interface PluginSidebarThread {
    * the known-hosts list. Useful where a thread has no branch to show — a
    * personal-project thread has a machine but no worktree.
    */
-  host: { id: string; name: string } | null;
+  host: {
+    id: string;
+    name: string;
+    /**
+     * The machine's icon: its kind (laptop, desktop, server or cloud) with
+     * its operating system's mark. Pass it to `experimental_Icon`.
+     */
+    experimental_icon: string;
+  } | null;
 
   createdAt: number;
   updatedAt: number;
@@ -2081,8 +2089,17 @@ export interface ExperimentalThreadInfoProps {
  * `threads.get` when you need them. `runtime.failure` is `"provisioning"`
  * while the thread is in `error` because setting up its environment failed,
  * and null otherwise; the thread's next status change clears it.
+ *
+ * `workEnvironmentIds` names the environments the thread works in apart
+ * from the one it runs in (`environmentId`), because it made them or because
+ * they were attached to it: ready ones first, then the newest first. Several
+ * threads can name the same one. A thread whose agent runs on the bb server
+ * runs in no environment and works in these; read each with
+ * `experimental_useEnvironment`. Empty when the thread has none.
  */
-export type ExperimentalThread = ThreadWithRuntime;
+export type ExperimentalThread = ThreadWithRuntime & {
+  workEnvironmentIds: readonly string[];
+};
 
 /**
  * What {@link PluginSdkApp.experimental_useThread} knows about one thread.
@@ -2108,6 +2125,23 @@ export type ExperimentalEnvironment = Environment & {
    * have), or "Working locally"/"Working remotely".
    */
   label: string;
+  /**
+   * A short name that tells this working copy from others, the one bb uses
+   * where a thread has several: its folder and branch as `repo/branch`, with
+   * `machine:` in front when bb names the machine (`host.named`). Before the
+   * environment has a path it is the environment's name, or its id.
+   */
+  workspaceTag: string;
+  /**
+   * bb's word for why this working copy cannot be used right now, null when
+   * it is ready on a connected, running machine: "Setting up", "Failed" or
+   * "Removed" for the environment itself, else "Paused", "Pausing",
+   * "Resuming", "Removing", "Cleanup failed", "Machine removed" or "Offline"
+   * for its machine. bb runs nothing on a machine in one of those states and
+   * does not resume a paused one for a read, so a view can show this word
+   * instead of asking and reporting the refusal.
+   */
+  unavailableLabel: string | null;
   /** The machine the environment runs on; null when bb has no record of it. */
   host: ExperimentalEnvironmentHost | null;
 };
@@ -2138,6 +2172,12 @@ export interface ExperimentalEnvironmentHost {
     icon: string;
     logoUrl: string | null;
   } | null;
+  /**
+   * The machine's icon for `experimental_Icon`: its kind with its operating
+   * system's mark, the icon bb shows beside the machine everywhere. A removed
+   * machine bb no longer knows gets a plain computer.
+   */
+  icon: string;
 }
 
 /**
@@ -4492,10 +4532,24 @@ export interface PluginAppCommands {
 }
 
 /**
+ * What `experimental_machineIconName` needs from a machine: the `kind` and
+ * `os` fields of a host from `useSdk().hosts`.
+ */
+export interface ExperimentalMachineIconInput {
+  kind: "laptop" | "desktop" | "server" | "cloud" | null;
+  os: {
+    family: "macos" | "windows" | "linux" | "other";
+    id: string | null;
+    idLike: readonly string[];
+  } | null;
+}
+
+/**
  * Supply an inline React mark for a provider. Agent, machine, and environment
  * icon renderers select the mark by provider kind and id.
- * Only surfaces using the provider icon renderer consult this slot. Persistent
- * machine labels use a laptop glyph directly.
+ * Only surfaces using the provider icon renderer consult this slot. Machines the
+ * user enrolled show their kind and operating system instead; see
+ * `experimental_machineIconName`.
  *
  * Provider logo assets use a currentColor mask. Inline components can also
  * render multiple colors and inherit the app's theme and sizing classes.
@@ -7228,6 +7282,14 @@ export interface PluginSdkApp {
   experimental_threadDisplayTitle(
     thread: ExperimentalThreadDisplayTitleInput,
   ): string;
+  /**
+   * The icon bb shows beside a machine, as a name for `experimental_Icon`:
+   * the machine's kind (laptop, desktop, server or cloud) with its operating
+   * system's mark cut into the corner, or a plain computer when its kind and
+   * OS are not known. Pass a host from `useSdk().hosts`. A pure function,
+   * not a hook. Experimental: see docs/api_to_audit.md.
+   */
+  experimental_machineIconName(machine: ExperimentalMachineIconInput): string;
   /**
    * Every `experimental_threadRowMetadata` contribution for one thread row (see
    * {@link ExperimentalThreadRowMetadataRegistration}), the items bb's sidebar

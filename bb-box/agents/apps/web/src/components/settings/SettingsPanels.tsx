@@ -48,7 +48,6 @@ import {
 import * as Schema from "effect/Schema";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import {
-  readAppearanceModePreference,
   readThemeHalves,
   readThemePreference,
   useTheme,
@@ -100,6 +99,7 @@ import {
   useSettingsSearchTargetId,
 } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
+import { useSidebarLines } from "../../hooks/useSidebarLines"; // agents
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreaming, string> = {
@@ -161,21 +161,13 @@ function DiffSchemeSwatch({ scheme }: { scheme: "red-green" | "blue-orange" }) {
 }
 
 export function useSettingsRestore(onRestored?: () => void) {
-  const {
-    theme,
-    setTheme,
-    followSystem,
-    setFollowSystem,
-    setThemeHalf,
-    clearThemeHalves,
-    themeHalves,
-  } = useTheme();
+  const { theme, setTheme, setThemeHalf, clearThemeHalves, themeHalves } =
+    useTheme();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
   const changedSettingLabels = [
     ...(theme !== "system" ? ["Theme"] : []),
-    ...(!followSystem ? ["Follow system"] : []),
     ...(themeHalves !== null ? ["Theme mix"] : []),
     ...(settings.appearanceContrast !==
     DEFAULT_UNIFIED_SETTINGS.appearanceContrast
@@ -315,8 +307,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     const liveHalves = readThemeHalves();
     const needsThemeReset = previousTheme !== "system";
     const needsMixReset = liveHalves !== null;
-    const needsFollowSystemReset =
-      readAppearanceModePreference(previousTheme) !== "system";
     const notifyThemeRestoreFailure = () => {
       toastManager.add(
         stackedThreadToast({
@@ -340,11 +330,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       return;
     }
     if (needsMixReset && !clearThemeHalves()) {
-      rollbackThemeState();
-      notifyThemeRestoreFailure();
-      return;
-    }
-    if (needsFollowSystemReset && !setFollowSystem(true)) {
       rollbackThemeState();
       notifyThemeRestoreFailure();
       return;
@@ -429,7 +414,6 @@ export function AppearanceSettingsPanel() {
     appearanceMode,
     refreshTheme,
     resolvedTheme,
-    setAppearanceMode,
     setTheme,
     setThemeHalf,
     theme,
@@ -458,7 +442,6 @@ export function AppearanceSettingsPanel() {
             initialAppearance={resolvedTheme}
             refreshTheme={refreshTheme}
             isImportOpen={isImportThemeOpen}
-            setAppearanceMode={setAppearanceMode}
             setTheme={setTheme}
             setThemeHalf={setThemeHalf}
             theme={theme}
@@ -1276,6 +1259,7 @@ export function GeneralSettingsPanel() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const navigate = useNavigate();
+  const [sidebarLines, setSidebarLines] = useSidebarLines();
 
   return (
     <SettingsPageContainer
@@ -1284,6 +1268,20 @@ export function GeneralSettingsPanel() {
     >
       <ProjectDefaultsSettings />
       <SettingsSection id="organization" title="Threads">
+        {/* agents: the sidebar lists a thread on one line, by day, as BB's; or as a card. */}
+        <SettingsRow
+          {...searchableSetting("sidebar-thread-cards")}
+          description="Show each thread on two lines, with where it works, in sections you can drag it between. Off, the sidebar lists one line a thread, by day."
+          control={
+            <Switch
+              size="sm"
+              isLabelHidden
+              value={!sidebarLines}
+              onChange={(checked) => setSidebarLines(!checked)}
+              label="Threads as cards in the sidebar"
+            />
+          }
+        />
         <SettingsRow
           serverScoped
           settingKeys={["compactIdleThreads"]}

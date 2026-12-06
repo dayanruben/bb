@@ -1,4 +1,5 @@
 // The platform's shell calls. Same origin, so the session cookie goes with every request.
+import type { Appearance } from "./appearance.ts";
 
 export type Role = "owner" | "member";
 export interface Person {
@@ -10,6 +11,8 @@ export interface Person {
 export interface Me {
   me: Person;
   workspace: { id: string; name: string };
+  /** How the person chose bb box to be drawn (appearance.ts). */
+  appearance: Appearance;
 }
 export type SignUp = (
   | { signUp: "setup" }
@@ -29,6 +32,8 @@ export interface WaysIn {
   githubOffered: boolean;
 }
 export interface AppInfo {
+  hasItems?: boolean;
+  description?: string;
   id: string;
   name: string;
   /** Where to fetch the app's icon, an SVG file of the app's, when it has one. */
@@ -279,6 +284,10 @@ export const api = {
     call<Omit<WaysIn, "githubOffered">>("DELETE", "/shell/ways-in/github"),
   signOut: () => call("POST", "/shell/auth/sign-out", {}),
   me: () => call<Me>("GET", "/shell/me"),
+  setAppearance: (appearance: Appearance) =>
+    call<{ appearance: Appearance }>("POST", "/shell/appearance", {
+      appearance,
+    }),
   /**
    * Everyone in the workspace. Given `after` (the version an earlier answer named), the answer
    * waits up to 25 seconds for the list to be another than that one.
@@ -303,6 +312,17 @@ export const api = {
     call<{ apps: AppInfo[]; version: string }>(
       "GET",
       `/shell/apps${after === undefined ? "" : `?after=${encodeURIComponent(after)}&wait=25`}`,
+      undefined,
+      undefined,
+      signal,
+    ),
+  items: (id: string, signal: AbortSignal) =>
+    call<{
+      items: import("@bb-box/app-kit").WorkspaceItem[];
+      summary?: string;
+    }>(
+      "POST",
+      `/shell/items/${encodeURIComponent(id)}`,
       undefined,
       undefined,
       signal,
