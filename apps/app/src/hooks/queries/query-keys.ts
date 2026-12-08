@@ -3,7 +3,10 @@ import type {
   ThreadSearchFilters,
   EnvironmentFilePreviewSource,
 } from "@bb/client-core";
-import type { WorkspacePathSearchFolders } from "@bb/server-contract";
+import {
+  DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT,
+  type WorkspacePathSearchFolders,
+} from "@bb/server-contract";
 import {
   DEFAULT_THREAD_STORAGE_FILE_LIST_OPTIONS,
   type ThreadStorageFileListOptions,
@@ -697,6 +700,18 @@ export function sidebarNavigationQueryKey(): SidebarNavigationQueryKey {
   return [SIDEBAR_NAVIGATION_QUERY_KEY];
 }
 
+export function compactSidebarNavigationQueryKey(
+  limit = DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT,
+) {
+  return [SIDEBAR_NAVIGATION_QUERY_KEY, "compact", limit] as const;
+}
+
+export function compactSidebarPagesQueryKey(
+  limit = DEFAULT_SIDEBAR_THREAD_PAGE_LIMIT,
+) {
+  return [SIDEBAR_NAVIGATION_QUERY_KEY, "compact-pages", limit] as const;
+}
+
 export function threadsQueryKey(): ThreadsQueryKey {
   return [THREADS_QUERY_KEY];
 }
@@ -1165,6 +1180,10 @@ export function projectSkillsQueryKey(projectId: string) {
 
 export function pluginListQueryKey(enabled: boolean) {
   return [PLUGIN_LIST_QUERY_KEY, enabled] as const;
+}
+
+export function pluginShellSummaryQueryKey() {
+  return [PLUGIN_LIST_QUERY_KEY, "shell-summary"] as const;
 }
 
 export function allPluginListQueryKeyPrefix() {

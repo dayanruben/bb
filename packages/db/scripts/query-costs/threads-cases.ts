@@ -58,6 +58,10 @@ import {
   getThreadExecutionOverride,
   getThreadStartupContext,
   hasActiveThreadAttention,
+  getSidebarAttentionSummary,
+  listSidebarAttentionThreadIds,
+  listPinnedSidebarThreads,
+  listSidebarThreadPage,
   listActiveHostThreads,
   listActiveVisiblePinnedThreadRoots,
   listActiveVisiblePinnedThreadRootsWithPendingInteractionState,
@@ -106,7 +110,7 @@ import {
   listStartingThreadIds,
   listThreadIdsCopyingForkHistory,
   markThreadProvisioningStartupContextDispatched,
-  setStartingThreadProvisioningStartupContext,
+  setProvisioningThreadStartupContext,
 } from "../../src/data/threads.js";
 import { listDeletedProjectIds } from "../../src/data/projects.js";
 import { listProvisioningEnvironmentIds } from "../../src/data/environments.js";
@@ -282,6 +286,37 @@ const THREAD_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
   {
     name: `${THREADS}#listArchivedThreadsPendingTeardown`,
     run: (db) => listArchivedThreadsPendingTeardown(db),
+  },
+  {
+    name: `${THREADS}#listSidebarAttentionThreadIds`,
+    growsWith: {
+      history:
+        "Lists IDs for native desktop attention badges across all projects",
+    },
+    run: (db) => listSidebarAttentionThreadIds(db),
+  },
+  {
+    name: `${THREADS}#getSidebarAttentionSummary`,
+    growsWith: {
+      history:
+        "Counts visible threads with pending interactions across all projects",
+    },
+    run: (db) => getSidebarAttentionSummary(db),
+  },
+  {
+    name: `${THREADS}#listPinnedSidebarThreads`,
+    growsWith: {
+      history: "Fetches all visible pinned roots and their descendants",
+    },
+    run: (db) => listPinnedSidebarThreads(db),
+  },
+  {
+    name: `${THREADS}#listSidebarThreadPage`,
+    growsWith: {
+      history:
+        "Selects the next 50 roots in activity order, then reads only those trees",
+    },
+    run: (db) => listSidebarThreadPage(db, { cursor: null, limit: 50 }),
   },
   {
     name: `${THREADS}#hasActiveThreadAttention`,
@@ -886,9 +921,9 @@ const THREAD_LIFECYCLE_CASES: readonly QueryCostCase<ThreadsSeed>[] = [
     run: (db, fixture) => getThreadStatus(db, fixture.threadId),
   },
   {
-    name: `${THREADS}#setStartingThreadProvisioningStartupContext`,
+    name: `${THREADS}#setProvisioningThreadStartupContext`,
     run: (db, fixture) =>
-      setStartingThreadProvisioningStartupContext(db, {
+      setProvisioningThreadStartupContext(db, {
         provisioningId: "provisioning-in-flight",
         replace: false,
         startupContext: JSON.stringify({ kind: "provisioning" }),
