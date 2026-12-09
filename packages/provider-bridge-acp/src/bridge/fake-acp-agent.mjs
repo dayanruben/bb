@@ -65,14 +65,28 @@
  *                            → answer session/new only after this delay
  * - FAKE_ACP_LATE_MODEL      → add this model this long after session/new
  *   FAKE_ACP_LATE_MODEL_DELAY_MS=<ms>
- *                              and announce it with config_option_update, the
- *                              way OpenCode publishes plugin-loaded providers
+ *                              in place of the second model; announce the
+ *                              unchanged list at once and the new list later
+ *                              with config_option_update, the way OpenCode
+ *                              publishes plugin-loaded providers
  * - FAKE_ACP_UPDATES_WITH_SESSION_RESPONSE=1
  *                            → write a usage_update and a message chunk for
  *                              the new session (plus one for a stale session
  *                              id) in the same chunk as the session/new and
  *                              session/fork responses
  * - FAKE_ACP_IGNORE_CANCEL=1 → never answer a prompt after session/cancel
+ * - FAKE_ACP_STEERING=inject → advertise `_meta.steering.supported` and add
+ *                              each `_session/steering` message to the running
+ *                              prompt as a `steered:<text>` chunk
+ * - FAKE_ACP_STEERING=prompt-required
+ *                            → advertise steering but answer every
+ *                              `_session/steering` with `promptRequired`
+ * - FAKE_ACP_STEERING=refuse → advertise steering but fail every
+ *                              `_session/steering` request
+ * - FAKE_ACP_STEERING=grok   → take Grok Build's `_x.ai/interject`
+ * - FAKE_ACP_STEERING=fx     → take fx's `session/prompt` marked
+ *                              `_meta.fx.steer`, answered when the running
+ *                              prompt ends
  * - FAKE_ACP_READY_FILE      → written once the agent process is up
  * - FAKE_ACP_LINGERING_DESCENDANT_HOLD
  *                            → spawn a descendant that ignores SIGTERM, so
@@ -135,6 +149,8 @@
  *                                  then <status>
  * - "hang-with-open-command"     → start a command, then hang until cancelled
  *                                  without ever closing it
+ * - "run-command:<ms>"           → run a command for <ms>, then finish it and
+ *                                  the prompt
  * - "stop-reason:<reason>"       → end the turn with that stop reason
  * - "advertise-commands"         → advertise two slash commands, twice
  * - "ask-grok-question"          → ask two questions with Grok Build's
@@ -224,6 +240,12 @@ const lateModelDelayMs = Number(
   process.env.FAKE_ACP_LATE_MODEL_DELAY_MS ?? "0",
 );
 const ignoreCancel = process.env.FAKE_ACP_IGNORE_CANCEL === "1";
+const steering = process.env.FAKE_ACP_STEERING;
+const advertisesSessionSteering = [
+  "inject",
+  "prompt-required",
+  "refuse",
+].includes(steering);
 const resumeSession = process.env.FAKE_ACP_RESUME_SESSION === "1";
 let sessionBusyPromptsLeft = Number(
   process.env.FAKE_ACP_SESSION_BUSY_PROMPTS ?? "0",
@@ -631,6 +653,27 @@ function requestClient(method, params) {
   return new Promise((resolve, reject) => {
     pendingClientRequests.set(id, { resolve, reject });
     send({ jsonrpc: "2.0", id, method, params });
+  });
+}
+
+async function handleFxSteer(message) {
+  const running = activePromptId;
+  if (running === null) {
+    send({
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code: -32600, message: "no running turn to steer" },
+    });
+    return;
+  }
+  notifyUpdate(messageChunk(`steered:${promptText(message.params?.prompt)}`));
+  while (activePromptId === running) {
+    await sleep(20);
+  }
+  send({
+    jsonrpc: "2.0",
+    id: message.id,
+    result: { stopReason: "end_turn", _meta: { fx: { steering: "absorbed" } } },
   });
 }
 
@@ -1090,6 +1133,26 @@ async function handlePrompt(message) {
     }, UNPROMPTED_DELAY_MS);
   } else if (text.includes("end-silently")) {
     notifyUpdate({ sessionUpdate: "usage_update", used: 100, size: 1000 });
+  } else if (/run-command:(\d+)/.test(text)) {
+    notifyUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "running-command",
+      title: "`sleep`",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "sleep" },
+    });
+    await sleep(Number(/run-command:(\d+)/.exec(text)[1]));
+    if (activePromptId !== message.id) {
+      return;
+    }
+    notifyUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "running-command",
+      status: "completed",
+      rawOutput: { output: "command-finished" },
+    });
+    notifyUpdate(messageChunk("command-finished"));
   } else if (text.includes("hang-with-open-command")) {
     notifyUpdate({
       sessionUpdate: "tool_call",
@@ -1251,6 +1314,9 @@ async function handleMessage(message) {
                 }
               : {}),
           },
+          ...(advertisesSessionSteering
+            ? { _meta: { steering: { supported: true } } }
+            : {}),
           ...(process.env.FAKE_ACP_AGENT_VERSION
             ? {
                 agentInfo: {
@@ -1328,8 +1394,12 @@ async function handleMessage(message) {
       });
       if (lateModel !== undefined) {
         const lateSessionId = activeSessionId;
+        notifyUpdate({
+          sessionUpdate: "config_option_update",
+          ...configState(),
+        });
         setTimeout(() => {
-          fakeModels.push({ value: lateModel, name: lateModel });
+          fakeModels.splice(1, 1, { value: lateModel, name: lateModel });
           notifyUpdate(
             { sessionUpdate: "config_option_update", ...configState() },
             lateSessionId,
@@ -1625,8 +1695,47 @@ async function handleMessage(message) {
       return;
     }
     case "session/prompt":
+      if (steering === "fx" && message.params?._meta?.fx?.steer === true) {
+        await handleFxSteer(message);
+        return;
+      }
       await handlePrompt(message);
       return;
+    case "_x.ai/interject":
+      notifyUpdate(messageChunk(`steered:${message.params?.text}`));
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { result: { status: "queued" } },
+      });
+      return;
+    case "_session/steering": {
+      if (steering === "refuse") {
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32603, message: "steering failed" },
+        });
+        return;
+      }
+      if (steering === "inject" && activePromptId !== null) {
+        notifyUpdate(
+          messageChunk(`steered:${promptText(message.params?.prompt)}`),
+        );
+        send({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { outcome: "injected" },
+        });
+        return;
+      }
+      send({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: { outcome: "promptRequired", reason: "noRunningTurn" },
+      });
+      return;
+    }
     case "session/cancel":
       if (ignoreCancel) {
         // An agent that never settles a cancelled prompt.
