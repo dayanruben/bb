@@ -834,6 +834,25 @@ plugins' memory make the token a meaningful boundary for third-party plugins.
 bb account relies on it to keep `/api/connect/` requests, credential reads,
 refused-credential reports, and credential adoption to the connect plugin.
 
+## RPC user (`ExperimentalPluginRpcHandlerContext.experimental_user`)
+
+Every `bb.rpc.register` handler receives `experimental_user: { id }`, the bb
+user the call acts for. The server resolves it once per request
+(`getRequestUser` in `apps/server/src/request-context.ts`): a signed-in
+device's credential owner, the creator of a verified agent's thread
+(`BB_THREAD_TOKEN`), and otherwise the owner, which is also who plugin calls
+and bb's own calls (machine revoke, server-move status) act for. Git plugin
+reads during a commit act for the committing request's user. A personal bb
+has a single user, created by migration as the owner.
+
+Docs: `backend-sdk.md`, `backend-events.md`.
+
+Before stabilizing, audit whether the user should carry more than an id (a
+display name, a role) once a second person can sign in, whether a plugin
+calling `bb.sdk` on a user's behalf should be able to pass that user on
+instead of acting for the owner, and whether HTTP routes and agent tools need
+the same identity. No plugin reads it yet.
+
 ## RPC cancellation (`ExperimentalPluginRpcHandlerContext.experimental_signal`)
 
 Every `bb.rpc.register` handler receives an `experimental_signal` that aborts
@@ -4360,6 +4379,36 @@ Docs: `frontend-renderer-slots.md`, `testing.md`.
 5. **Source visibility.** Decide whether BB should offer its own "view
    source" control for claimed fences instead of leaving it to each plugin.
 
+## `experimental_WideBlock` (`@get-bb/plugin-sdk/app`)
+
+Wraps a block so it can grow past the text column of the Markdown it sits
+in, the way bb's wide tables do. It grows up to 1100px and the room its
+nearest horizontally clipped ancestor leaves, centred on the column, or from
+the column's start edge where the surface sets
+`--md-wide-block-start-offset` (nested agent groups). `fit: "fill"` takes the
+full width, for iframes and charts with no natural width;
+`fit: "content"` sizes to the child with the column as its minimum, as a
+table does. Where the surrounding `MarkdownPreview` keeps blocks in the
+column (`wideBlockLayout="contained"`: user messages, reasoning) or outside
+Markdown entirely, the child renders at column width with horizontal scroll.
+The test harness renders a plain `<div data-wide-block>`.
+
+**Core callers.** The runtime member is core's `WideBlock`
+(`apps/app/src/components/ui/wide-block.tsx`), which draws every
+Markdown table (`fit: "content"`). The built-in `inline-vis` plugin wraps its
+HTML frames in it (`fit: "fill"`).
+
+Docs: `frontend-renderer-slots.md`.
+
+**Audit before stabilizing.**
+
+1. **Width cap.** The 1100px cap and the 2rem gutter are core constants.
+   Decide whether a caller should be able to ask for less, or for a fixed
+   width.
+2. **Scope.** It only grows inside a `MarkdownPreview` whose
+   `wideBlockLayout` is `"breakout"`. Decide whether plugin `Markdown`
+   previews and panels need the same behaviour.
+
 ## `experimental_useSidebarThreads` / `experimental_useSidebarThreadActions` (`@get-bb/plugin-sdk/app`)
 
 **Kept experimental (2026-08-22).** The hold was for a consumer, so item 4
@@ -4393,6 +4442,22 @@ The read hook now also supports `experimental_paginateActive` with a `limit`
 active reads scoped to a project or a parent/source relationship.
 
 Docs: `frontend-thread-list.md`.
+
+## `PluginSidebarThread.experimental_workEnvironmentIds` (`@get-bb/plugin-sdk/app`)
+
+Since SDK 0.6.255 each sidebar thread carries the environments it works in
+apart from `environment`: the list entry's `workEnvironmentIds` (ready ones
+first, then the newest), the same list `experimental_useThread` reports as
+`workEnvironmentIds`. A thread whose agent runs on the bb server has a null
+`environment` and works only in these, so row metadata keyed by environment
+(GitHub PR Status's badge) reads them for such threads. The list entry keeps
+it current through the `environment-changed` thread notification
+(`apps/server/src/services/threads/thread-work-environment-changes.ts`).
+
+Docs: `frontend-thread-list.md`, `frontend-pull-requests.md`. Before
+stabilization, decide whether the field should drop its prefix together with
+`ExperimentalThread.workEnvironmentIds`, and whether rows need each
+environment's branch and status inline rather than an id to resolve.
 
 **Audit before stabilizing.**
 

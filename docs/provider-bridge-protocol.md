@@ -78,6 +78,15 @@ server, or clients acts on it yet: the runtime sends `turn/steer` either way,
 and a steer whose turn is gone is dropped on the bridge's `staleTurn` recovery
 hint whatever the mode.
 
+`turn/steer` carries `interrupt`. `false` means the message must not stop
+work the agent is doing: bb notices (a child thread finishing, a detached
+tool's result) and messages one agent thread sends another. A bridge that can
+put the message into the running prompt does so either way. One that can only
+deliver it by cancelling the prompt (an ACP agent without steering) holds an
+`interrupt: false` steer until the prompt ends and sends it as the next prompt
+in the same turn, without a cancel. A runtime that predates the field leaves
+it out, which means `true`.
+
 The sessionless `provider/health`, `provider/usage`,
 `provider/installation/status`, and `provider/installation/run` methods are
 different: their support is declared by each provider through
@@ -388,7 +397,7 @@ it reserves or that its agent cannot use. The first-party bridges:
   rebuilds the session by itself.
 - **ACP** adds `{ type: "http", name, url, headers: [{ name, value }] }` to
   the session's `mcpServers` when the agent's `mcpCapabilities.http` is
-  true, ahead of the workspace's `.mcp.json` servers, which lose a name both
+  true, ahead of the folder's `.mcp.json` servers, which lose a name both
   use. An agent without HTTP MCP gets the contributed server as a stdio
   command instead. The command runs the same bridge executable in
   `--mcp-http-proxy` mode. Its child environment supplies the resolved
@@ -414,7 +423,7 @@ For a new thread without a project, the server sends `provider.list_commands`
 with `cwd: null`. The host daemon probes from a dedicated empty
 `provider-command-catalog` directory under its data directory. The bridge still
 receives an absolute working directory, so global provider commands are available
-before a personal workspace exists. Selected projects use their workspace path.
+before a personal folder exists. Selected projects use their folder path.
 
 The server caches each answer per machine, provider, and working directory,
 because a cold answer waits on a login-shell refresh and a bridge start. For
@@ -833,7 +842,7 @@ the CLI needs to sign in and pick models (OpenCode also gets its own service
 port and a copy of its active credentials); a refreshed `auth.json` is copied
 back. Claude Code keeps its sign-in in the macOS keychain under its config
 directory, so it cannot be moved: the recorder instead deletes the directories
-the run created under `~/.claude` (the run workspace's `projects` entry and that
+the run created under `~/.claude` (the run folder's `projects` entry and that
 session's `session-env`, `file-history`, `todos` and `debug` entries). It never
 rewrites `~/.claude.json`, which other Claude Code sessions write concurrently,
-so the run workspace's project key stays there; it is harmless.
+so the run folder's project key stays there; it is harmless.

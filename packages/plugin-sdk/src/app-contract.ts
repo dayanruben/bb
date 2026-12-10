@@ -1584,6 +1584,14 @@ export interface PluginSidebarThread {
     workspaceDisplayKind: EnvironmentWorkspaceDisplayKind | null;
   } | null;
   /**
+   * The environments the thread works in apart from `environment`, because
+   * it made them or because they were attached to it: ready ones first, then
+   * the newest first. A thread whose agent runs on the bb server has no
+   * `environment` and works in these. Empty when it has none. The same list
+   * as {@link ExperimentalThread}'s `workEnvironmentIds`.
+   */
+  experimental_workEnvironmentIds: readonly string[];
+  /**
    * The machine this thread's work runs on, with the name resolved for you.
    * Null when the thread has no environment yet, or when its host is not in
    * the known-hosts list. Useful where a thread has no branch to show — a
@@ -1763,8 +1771,8 @@ export type ExperimentalSaveFileOutcome = "started" | "failed";
 /**
  * The `threads` area of {@link PluginBrowserBbSdk}: bb's public thread API
  * with the calling plugin's identity filled in. `spawn` and `fork` stamp
- * `origin: "plugin"` and `originPluginId` unless the call names another
- * origin, and the plugin-metadata calls default `pluginId`. The same
+ * `origin: "plugin"` and this plugin's `originPluginId` unless the call names
+ * another origin, and the plugin-metadata calls default `pluginId`. The same
  * narrowing the backend `bb.sdk` applies.
  */
 export type PluginBoundThreadsArea = Omit<
@@ -2091,8 +2099,8 @@ export interface ExperimentalThreadInfoProps {
 /**
  * A thread as {@link PluginSdkApp.experimental_useThread} reports it: the
  * fields `useSdk().threads.get` returns, without `activeBackgroundAgentCount`,
- * `canRestoreEnvironment`, `canEditMessages`, `canSpawnChild` and
- * `queuedMessageCount`, which only that request computes. Read those from
+ * `canRestoreEnvironment`, `canEditMessages`, `canSpawnChild`, `failedTurn`
+ * and `queuedMessageCount`, which only that request computes. Read those from
  * `threads.get` when you need them. `runtime.failure` is `"provisioning"`
  * while the thread is in `error` because setting up its environment failed,
  * and null otherwise; the thread's next status change clears it.
@@ -3997,6 +4005,21 @@ export interface ExperimentalPromptMentionClipboardPill {
 export interface ExperimentalPromptMentionIconProps {
   mention: ExperimentalComposerMentionTarget;
   className?: string;
+}
+
+/**
+ * Props of `experimental_WideBlock`: lets a block in assistant message
+ * Markdown grow past the text column, the way bb's wide tables do.
+ */
+export interface ExperimentalWideBlockProps {
+  /**
+   * `"fill"` takes the full width available, for frames and charts with no
+   * natural width. `"content"` sizes to the child and centers it, like a wide
+   * table.
+   */
+  fit: "content" | "fill";
+  className?: string;
+  children: ReactNode;
 }
 
 /** Props of `experimental_PluginIcon`: a plugin's branding icon. */
@@ -7719,6 +7742,14 @@ export interface PluginSdkApp {
     element: Element,
   ): ExperimentalPromptMentionClipboardPill | null;
   experimental_PluginIcon: ComponentType<ExperimentalPluginIconProps>;
+  /**
+   * Wraps a block rendered by a message directive or code fence renderer so
+   * it can grow past the text column, up to 1100px and the room the timeline
+   * leaves. Where bb keeps blocks in the column (user messages, reasoning,
+   * outside message Markdown) it renders the child at column width with
+   * horizontal scroll. Experimental: see docs/api_to_audit.md.
+   */
+  experimental_WideBlock: ComponentType<ExperimentalWideBlockProps>;
   experimental_ThreadTitleText: ComponentType<ExperimentalThreadTitleTextProps>;
   /** @internal Superseded by `useComposer()`; kept for plugins built against older SDKs. */
   useComposerView(): ComposerView;

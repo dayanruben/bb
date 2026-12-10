@@ -332,6 +332,7 @@ vi.mock("@/hooks/queries/system-queries", () => ({
     data: {
       primaryHostId: "host_1",
       generalSettings: defaultAppSettings,
+      experiments: { serverRoutes: false },
       serverAccess: {
         providers: [
           {
@@ -451,6 +452,8 @@ vi.mock("@/hooks/queries/thread-panel-queries", () => ({
     isLoading: false,
     refetch: vi.fn(),
   }),
+}));
+vi.mock("@/hooks/queries/file-preview-queries", () => ({
   useThreadStorageFilePreview: () => ({
     data: undefined,
     error: null,
@@ -641,7 +644,7 @@ const CHECKOUT_PROVIDER: SystemEnvironmentProvider = {
 const PERSONAL_WORKSPACE_PROVIDER: SystemEnvironmentProvider = {
   machineProviderId: null,
   id: "personal-workspace",
-  displayName: "Personal workspace",
+  displayName: "Personal folder",
   description: "Prepare a workspace for this thread.",
   icon: "Folder",
   logoUrl: null,

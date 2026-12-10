@@ -13,6 +13,7 @@ import {
   getThreadEventScopeTurnId,
   normalizeProviderThreadNameEvent,
   threadEventSchema,
+  threadSessionOptionSchema,
   type AvailableModel,
   type ClientTurnRequestId,
   type DynamicTool,
@@ -81,7 +82,10 @@ export interface ServerBridgeRuntime {
   readonly steerable: boolean;
   dispose(): Promise<void>;
   hasSession(threadId: string): boolean;
-  listModels(): Promise<AvailableModel[] | null>;
+  listModels(): Promise<{
+    models: AvailableModel[];
+    selectedOnlyModels: AvailableModel[];
+  } | null>;
   recoverThreads(threadIds: readonly string[]): Promise<Set<string>>;
   resolveInteraction(args: {
     providerRequestId: string;
@@ -118,6 +122,7 @@ interface PendingInteractionWaiter {
 }
 
 const threadDeltasSchema = z.array(threadDeltaSchema);
+const sessionOptionsSchema = z.array(threadSessionOptionSchema).max(64);
 
 function toBridgeOptions(
   options: RuntimeThreadExecutionOptions,
@@ -545,11 +550,27 @@ export function createServerBridgeRuntime(
         return null;
       }
       const listed = await bridge.listModels();
-      const models = projectDeclaredModels(listed.models);
+      const projectList = (entries: typeof listed.models): AvailableModel[] =>
+        projectDeclaredModels(entries).map((model, index) => {
+          const offered = entries[index]?.sessionOptions;
+          if (offered === undefined) {
+            return model;
+          }
+          const parsed = sessionOptionsSchema.safeParse(offered);
+          if (!parsed.success) {
+            args.reportProblem(
+              `dropped the malformed session options of model "${model.id}": ${parsed.error.message}`,
+            );
+            return model;
+          }
+          return { ...model, sessionOptions: parsed.data };
+        });
+      const models = projectList(listed.models);
+      const selectedOnlyModels = projectList(listed.selectedOnlyModels ?? []);
       if (models.length > 0 && !models.some((model) => model.isDefault)) {
         models[0] = { ...models[0]!, isDefault: true };
       }
-      return models;
+      return { models, selectedOnlyModels };
     },
 
     async recoverThreads(threadIds) {

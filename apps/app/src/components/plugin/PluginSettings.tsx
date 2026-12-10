@@ -27,12 +27,14 @@ import { PluginNameTagSlot } from "@/components/plugin/management/PluginNameTag"
 import { splitPluginDisplayName } from "@bb/domain/plugin-display-name";
 import { applyPluginSettingsView } from "@/hooks/cache-owners/plugin-cache-owner";
 import {
-  updatePluginSettings,
   usePluginList,
-  usePluginSettingsView,
   type PluginListItem,
-  type PluginSettingFieldDescriptor,
 } from "@/hooks/queries/plugin-settings-queries";
+import {
+  updatePluginSettings,
+  usePluginSettingsView,
+  type PluginSettingFieldDescriptor,
+} from "@/hooks/queries/plugin-management-queries";
 import { useSidebarNavigation } from "@/hooks/queries/sidebar-navigation-query";
 import { usePluginSlotKind } from "@/lib/plugin-slots";
 import { arePluginSettingsAvailable } from "@/lib/plugin-settings-availability";
@@ -456,6 +458,7 @@ function AutosavingPluginSetting({
 export function PluginSettingsForm({ pluginId }: { pluginId: string }) {
   const viewQuery = usePluginSettingsView(pluginId, { enabled: true });
   const view = viewQuery.data ?? null;
+  if (viewQuery.isPending) return <PluginSettingsFieldsSkeleton />;
   if (view === null || Object.keys(view.schema).length === 0) return null;
 
   return (
@@ -486,6 +489,16 @@ function PluginSettingsFieldSkeleton() {
   );
 }
 
+function PluginSettingsFieldsSkeleton() {
+  return (
+    <div className="space-y-4" role="status" aria-busy="true">
+      <span className="sr-only">Loading plugin settings…</span>
+      <PluginSettingsFieldSkeleton />
+      <PluginSettingsFieldSkeleton />
+    </div>
+  );
+}
+
 function PluginSettingsPageSkeleton() {
   return (
     <div
@@ -496,6 +509,9 @@ function PluginSettingsPageSkeleton() {
     >
       <span className="sr-only">Loading plugin settings…</span>
       <div aria-hidden>
+        <div className="mb-3 flex h-7 items-center">
+          <Skeleton className="h-3 w-24" />
+        </div>
         <header className="flex items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3">
             <Skeleton className="size-9 shrink-0" />

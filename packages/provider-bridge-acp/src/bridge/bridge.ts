@@ -13,6 +13,7 @@ import type {
   PromptInput,
   ReasoningLevel,
   SessionOptionSelections,
+  ThreadEventTokenUsageBreakdown,
   ThreadSessionOption,
 } from "@bb/domain";
 import { acpLaunchSpecSchema, type AcpLaunchSpec } from "../launch-spec.js";
@@ -87,6 +88,10 @@ import {
   type AcpDialect,
   type AcpNativeQuestion,
 } from "../dialect.js";
+import {
+  nextPromptTokenUsage,
+  promptUsageFromResult,
+} from "../prompt-usage.js";
 import type { AcpMaintenanceDialect } from "./provider-maintenance.js";
 import { describeAcpSignIn } from "../auth-guidance.js";
 import {
@@ -218,6 +223,7 @@ interface AcpPendingTurnInput {
   requestId: AcpBridgeRequestId | null;
   options: BridgeExecutionOptions;
   source: "turn" | "steer";
+  interrupt: boolean;
 }
 
 interface AcpNativeConfigState {
@@ -259,12 +265,14 @@ interface AcpThreadSession {
   promptOptions: BridgeExecutionOptions | undefined;
   promptRequestPending: boolean;
   cancelRequested: boolean;
+  steerCancelHeld: boolean;
   turnStartedAtMs: number | undefined;
   rebuildBeforeNextPrompt: AcpSessionRebuildCause | null;
   loading: boolean;
   loadingSessionId: string | undefined;
   pendingLoadUsageUpdate: AcpUsageUpdate | undefined;
   grokContextWindowSize: number | undefined;
+  promptUsageTotal: ThreadEventTokenUsageBreakdown | null;
   stopping: boolean;
   turnSettled: Promise<void> | undefined;
   pendingPermissions: Set<PendingAcpPermission>;
@@ -311,6 +319,7 @@ const unrestoredThreads = new Map<
     construction: AcpSessionParams;
     providerThreadId: string;
     instructionsPending: boolean;
+    promptUsageTotal: ThreadEventTokenUsageBreakdown | null;
   }
 >();
 const pendingRuntimeRequests = new Map<
@@ -448,6 +457,26 @@ function emitGrokContextWindow(session: AcpThreadSession, used: number): void {
   ]);
 }
 
+function emitPromptTokenUsage(
+  session: AcpThreadSession,
+  result: unknown,
+): void {
+  const usage = promptUsageFromResult(result);
+  if (usage === undefined) {
+    return;
+  }
+  const { last, total } = nextPromptTokenUsage(session.promptUsageTotal, usage);
+  session.promptUsageTotal = total;
+  sendThreadDeltas(session.bbThreadId, [
+    {
+      kind: "usage",
+      last,
+      total,
+      modelContextWindow: session.model.snapshot().usage?.size ?? null,
+    },
+  ]);
+}
+
 function emitForSession(
   session: AcpThreadSession,
   method: string,
@@ -460,6 +489,13 @@ function emitForSession(
       { threadId: session.bbThreadId },
     ),
   );
+  releaseHeldSteerCancel(session);
+}
+
+function releaseHeldSteerCancel(session: AcpThreadSession): void {
+  if (session.steerCancelHeld) {
+    requestSteerCancel(session);
+  }
 }
 
 function emitSessionError(session: AcpThreadSession, message: string): void {
@@ -524,7 +560,11 @@ async function forwardDynamicToolCall(
 
   const controller = new AbortController();
   session.pendingToolCalls.add(controller);
-  session.translator.noteInjectedToolCall(session.bbThreadId, args.tool);
+  session.translator.noteInjectedToolCall(
+    session.bbThreadId,
+    args.tool,
+    args.arguments,
+  );
   try {
     const result = await sendRuntimeRequest(
       "item/tool/call",
@@ -2187,6 +2227,7 @@ function handleElicitationRequest(
   }
   const withdrawal = new AbortController();
   session.pendingElicitations.set(responder, withdrawal);
+  releaseHeldSteerCancel(session);
   void sendRuntimeRequest(
     BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
     {
@@ -2348,6 +2389,7 @@ function handlePermissionRequest(
     openAgentTurn(session);
   }
   session.pendingPermissions.add(pending);
+  releaseHeldSteerCancel(session);
   void sendRuntimeRequest(
     BRIDGE_INBOUND_REQUEST_METHODS.interactionRequest,
     {
@@ -2494,7 +2536,7 @@ async function handleFsWriteTextFile(
   ) {
     responder.error(
       -32000,
-      `File writes outside the workspace are denied by BB's accept-edits permission mode: ${parsed.data.path}`,
+      `File writes outside the thread's folders are denied by BB's accept-edits permission mode: ${parsed.data.path}`,
     );
     return;
   }
@@ -2760,12 +2802,14 @@ async function startAgentSession(
     promptOptions: undefined,
     promptRequestPending: false,
     cancelRequested: false,
+    steerCancelHeld: false,
     turnStartedAtMs: undefined,
     rebuildBeforeNextPrompt: null,
     loading: false,
     loadingSessionId: undefined,
     pendingLoadUsageUpdate: undefined,
     grokContextWindowSize: undefined,
+    promptUsageTotal: null,
     stopping: false,
     turnSettled: undefined,
     pendingPermissions: new Set(),
@@ -3403,7 +3447,9 @@ function deliverSteer(
     !steering.takes(prompt)
   ) {
     session.queuedInputs.push(pending);
-    requestSteerCancel(session);
+    if (pending.interrupt) {
+      requestSteerCancel(session);
+    }
     return;
   }
   const delivery = pushSteer(session, steering, pending, prompt).finally(() => {
@@ -3458,7 +3504,7 @@ async function pushSteer(
     return;
   }
   session.queuedInputs.push(pending);
-  if (outcome === "refused") {
+  if (outcome === "refused" && pending.interrupt) {
     requestSteerCancel(session);
   }
 }
@@ -3476,13 +3522,27 @@ function requestSteerCancel(session: AcpThreadSession): void {
     !session.promptRequestPending ||
     session.connection.exited
   ) {
+    session.steerCancelHeld = false;
     return;
   }
+  if (toolCallRunning(session)) {
+    session.steerCancelHeld = true;
+    return;
+  }
+  session.steerCancelHeld = false;
   session.cancelRequested = true;
   cancelPendingPermissions(session);
   session.connection.notify("session/cancel", {
     sessionId: session.providerThreadId,
   });
+}
+
+function toolCallRunning(session: AcpThreadSession): boolean {
+  return (
+    session.pendingPermissions.size === 0 &&
+    session.pendingElicitations.size === 0 &&
+    session.translator.hasOpenToolCalls({ threadId: session.bbThreadId })
+  );
 }
 
 function acceptTurnInput(
@@ -3654,6 +3714,7 @@ function runTurn(
         session.turnStartedAtMs ??= Date.now();
         for (;;) {
           session.promptRequestPending = true;
+          session.steerCancelHeld = false;
           session.promptOptions = pending.options;
           const promptResult = session.connection.request({
             method: "session/prompt",
@@ -3664,12 +3725,13 @@ function runTurn(
             inputAccepted = true;
             acceptTurnInput(session, pending);
           }
-          if (session.queuedInputs.length > 0) {
+          if (session.queuedInputs.some((queued) => queued.interrupt)) {
             requestSteerCancel(session);
           }
           try {
             const result = await promptResult;
             stopReason = result.stopReason;
+            emitPromptTokenUsage(session, result);
             const grokUsage = grokContextUsageFromPromptResult(result);
             if (grokUsage !== undefined) {
               emitGrokContextWindow(session, grokUsage.used);
@@ -3929,6 +3991,7 @@ async function rebuildAgentSession(
       construction,
       providerThreadId: previousProviderThreadId,
       instructionsPending,
+      promptUsageTotal: session.promptUsageTotal,
     });
     if (continuingTurn) {
       const message = error instanceof Error ? error.message : String(error);
@@ -3944,6 +4007,7 @@ async function rebuildAgentSession(
   for (const grant of session.sessionGrants) {
     replacement.sessionGrants.add(grant);
   }
+  replacement.promptUsageTotal = session.promptUsageTotal;
   sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
     threadId: session.bbThreadId,
     providerThreadId: replacement.providerThreadId,
@@ -3967,6 +4031,7 @@ async function restoreUnrestoredThread(
     continuesTurn: false,
     instructionsPending: unrestored.instructionsPending,
   });
+  replacement.promptUsageTotal = unrestored.promptUsageTotal;
   sendNotification(BRIDGE_NOTIFICATION_METHODS.sessionReplaced, {
     threadId: bbThreadId,
     providerThreadId: replacement.providerThreadId,
@@ -4006,6 +4071,7 @@ function startCompaction(
 
   session.turnSettled = promptResult
     .then((result) => {
+      emitPromptTokenUsage(session, result);
       const grokUsage = grokContextUsageFromPromptResult(result);
       if (grokUsage !== undefined) {
         emitGrokContextWindow(session, grokUsage.used);
@@ -4678,6 +4744,7 @@ async function handleRequest(
         requestId: request.id,
         options: params.options,
         source: "turn",
+        interrupt: true,
       };
       if (isStandaloneBuiltinCompactCommand(params.input)) {
         startCompaction(session, pending);
@@ -4705,6 +4772,7 @@ async function handleRequest(
             requestId: null,
             options: params.options,
             source: "steer",
+            interrupt: params.interrupt ?? true,
           },
           true,
         );
@@ -4724,6 +4792,7 @@ async function handleRequest(
         requestId: null,
         options: params.options,
         source: "steer",
+        interrupt: params.interrupt ?? true,
       });
       sendResult(request.id, { threadId: params.threadId });
       return;
