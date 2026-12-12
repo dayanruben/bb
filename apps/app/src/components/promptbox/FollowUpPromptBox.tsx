@@ -129,6 +129,15 @@ const NO_HOST_DRAFT: ComposerDraftSource = {
   subscribeDraft: () => () => {},
 };
 
+function elasticStackHeight(stack: HTMLElement, height = stack.offsetHeight) {
+  const card = stack.querySelector<HTMLElement>(
+    ":scope > [data-prompt-stack-collapsed-height]",
+  );
+  if (!card) return height;
+  const collapsedHeight = Number(card.dataset.promptStackCollapsedHeight);
+  return Math.round(height) - Math.max(0, card.offsetHeight - collapsedHeight);
+}
+
 const FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT = 68;
 const FOLLOW_UP_PROMPT_BOX_ELASTIC_TARGET_HEIGHT =
   FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT +
@@ -167,6 +176,7 @@ type ContextWindowUsage = ComponentProps<
 export interface FollowUpPromptBoxProps {
   id?: string;
   attachments: AttachmentsConfig;
+  leadingBanner?: ReactNode;
   stack: ReactNode | null;
   activePromptMode?: ThreadTimelineActivePromptMode | null;
   composer: FollowUpComposerProps | null;
@@ -205,12 +215,13 @@ type FollowUpPromptBoxWithComposerProps = Omit<
 };
 
 function FollowUpPromptBoxStackOnly({
+  leadingBanner,
   stack,
   pluginComposerHost,
   pluginComposerScope,
 }: Pick<
   FollowUpPromptBoxProps,
-  "stack" | "pluginComposerHost" | "pluginComposerScope"
+  "leadingBanner" | "stack" | "pluginComposerHost" | "pluginComposerScope"
 >) {
   const composerScope =
     pluginComposerScope ?? pluginComposerHost?.scope ?? null;
@@ -221,7 +232,7 @@ function FollowUpPromptBoxStackOnly({
     isSubmitting: false,
   });
   const hostDraft = pluginComposerHost ?? NO_HOST_DRAFT;
-  if (!stack) {
+  if (!leadingBanner && !stack) {
     return null;
   }
   return (
@@ -229,6 +240,7 @@ function FollowUpPromptBoxStackOnly({
       <PluginComposerHostProvider value={pluginComposerHost ?? null}>
         <div data-promptbox-shell="" className="space-y-2">
           <div className={`grid gap-2 ${PROMPT_STACK_TRACK_CLASS}`}>
+            {leadingBanner}
             {stack}
           </div>
         </div>
@@ -240,6 +252,7 @@ function FollowUpPromptBoxStackOnly({
 function FollowUpPromptBoxWithComposer({
   id,
   attachments,
+  leadingBanner,
   stack,
   activePromptMode = null,
   composer,
@@ -679,18 +692,19 @@ function FollowUpPromptBoxWithComposer({
   useLayoutEffect(() => {
     const element = stackRef.current;
     if (element) {
-      applyStackHeight(element.offsetHeight);
+      applyStackHeight(elasticStackHeight(element));
     }
-  }, [applyStackHeight, stack]);
+  }, [applyStackHeight, leadingBanner, stack]);
 
   useEffect(() => {
     const element = stackRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     return observeSharedResize(element, {
       read: (entry) =>
-        entry === undefined
-          ? element.offsetHeight
-          : (observedBorderBoxBlockSize(entry) ?? element.offsetHeight),
+        elasticStackHeight(
+          element,
+          entry === undefined ? undefined : observedBorderBoxBlockSize(entry),
+        ),
       write: (measured) => {
         if (lastStackHeightRef.current === measured) return;
         flushSync(() => applyStackHeight(measured));
@@ -699,7 +713,7 @@ function FollowUpPromptBoxWithComposer({
     });
   }, [applyStackHeight, positionKeeper]);
   const elasticTextareaMinHeight =
-    stack === null
+    stack === null && !leadingBanner
       ? FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT
       : Math.max(
           FOLLOW_UP_PROMPT_BOX_DEFAULT_MIN_HEIGHT,
@@ -728,7 +742,6 @@ function FollowUpPromptBoxWithComposer({
       hidden={hasPendingInteraction}
       onBlurCapture={scheduleCollapseAfterFocusLoss}
       onFocusCapture={handleComposerFocus}
-      onPointerDownCapture={handleComposerPointerDown}
     >
       <PromptBoxWithScrollAnchor
         id={id}
@@ -865,8 +878,10 @@ function FollowUpPromptBoxWithComposer({
           isPrimaryComposer={isPrimaryComposer}
           pendingInteraction={pendingInteraction}
           showScrollToBottomButton={showScrollToBottomButton}
+          leadingBanner={leadingBanner}
           stack={stack}
           stackRef={stackRef}
+          onPointerDownCapture={handleComposerPointerDown}
         />
       }
     />
@@ -880,8 +895,10 @@ interface DefaultFollowUpComposerProps {
   isPrimaryComposer: boolean;
   pendingInteraction?: ReactNode;
   showScrollToBottomButton: boolean;
+  leadingBanner?: ReactNode;
   stack: ReactNode | null;
   stackRef: RefObject<HTMLDivElement | null>;
+  onPointerDownCapture: (event: ReactPointerEvent) => void;
 }
 
 function DefaultFollowUpComposer({
@@ -891,8 +908,10 @@ function DefaultFollowUpComposer({
   isPrimaryComposer,
   pendingInteraction = null,
   showScrollToBottomButton,
+  leadingBanner,
   stack,
   stackRef,
+  onPointerDownCapture,
 }: DefaultFollowUpComposerProps) {
   const shellRef = useRef<HTMLDivElement>(null);
   const composerMaxHeight = useComposerPaneMaxHeight(shellRef);
@@ -903,6 +922,7 @@ function DefaultFollowUpComposer({
       ) : null}
       <div
         ref={shellRef}
+        onPointerDownCapture={onPointerDownCapture}
         data-app-composer=""
         data-app-composer-role={isPrimaryComposer ? "primary" : "secondary"}
         data-promptbox-shell=""
@@ -912,6 +932,7 @@ function DefaultFollowUpComposer({
           ref={stackRef}
           className={`grid gap-2 ${PROMPT_STACK_TRACK_CLASS}`}
         >
+          {leadingBanner}
           {hasPluginComposerScope ? (
             <ComposerBannersSlot>{stack}</ComposerBannersSlot>
           ) : (
@@ -935,6 +956,7 @@ export const FollowUpPromptBox = memo(function FollowUpPromptBox(
   if (props.composer === null) {
     return (
       <FollowUpPromptBoxStackOnly
+        leadingBanner={props.leadingBanner}
         stack={props.stack}
         pluginComposerHost={props.pluginComposerHost}
         pluginComposerScope={props.pluginComposerScope}

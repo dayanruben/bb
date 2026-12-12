@@ -19,6 +19,8 @@ import {
   FollowUpPromptBox,
   type FollowUpSubmitMode,
 } from "@/components/promptbox/FollowUpPromptBox";
+import { PromptStackCard } from "@/components/promptbox/banner/PromptStackCard";
+import { QUEUED_MESSAGES_COLLAPSED_HEIGHT } from "@/components/promptbox/banner/queued-messages-layout";
 import { composerDraftStore } from "@/test/fixtures/composer-draft";
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { createInertScrollPositionKeeper } from "@/test/scroll-position-keeper";
@@ -464,6 +466,50 @@ describe("FollowUpPromptBox", () => {
     },
   );
 
+  it("keeps the editor anchored while the attached queue opens and closes", () => {
+    render(
+      <FollowUpPromptBox
+        {...createFollowUpPromptBoxProps({ kind: "queue", onStop: vi.fn() })}
+        stack={
+          <PromptStackCard
+            ariaLabel="Queue"
+            collapsedHeight={QUEUED_MESSAGES_COLLAPSED_HEIGHT}
+          >
+            Queue
+          </PromptStackCard>
+        }
+      />,
+    );
+    const queue = screen.getByRole("region", { name: "Queue" });
+    const stack = queue.parentElement;
+    if (!stack) throw new Error("Expected measured composer stack");
+
+    for (const [height, stackHeight, expected] of [
+      [44, 24, "79"],
+      [73, 53, "79"],
+      [102, 82, "79"],
+      [102, 125, "68"],
+      [44, 24, "79"],
+    ] as const) {
+      Object.defineProperty(queue, "offsetHeight", {
+        configurable: true,
+        value: height,
+      });
+      act(() => {
+        resizeObserverCallback?.(
+          [
+            {
+              target: stack,
+              borderBoxSize: [{ blockSize: stackHeight }],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      expect(screen.getByTestId("prompt-box").dataset.minHeight).toBe(expected);
+    }
+  });
+
   it("includes expanding plugin banners in measured stack compensation", () => {
     setPluginSlotRegistrations(
       "measured-banner",
@@ -489,6 +535,7 @@ describe("FollowUpPromptBox", () => {
     render(
       <FollowUpPromptBox
         {...props}
+        leadingBanner={<div>Turn failed</div>}
         stack={<></>}
         pluginComposerHost={{
           scope: {
@@ -518,6 +565,9 @@ describe("FollowUpPromptBox", () => {
       .getByText("Expandable plugin banner")
       .closest("[data-bb-plugin-root]")?.parentElement;
     if (!stackElement) throw new Error("Expected measured composer stack");
+    expect(stackElement.firstElementChild).toBe(
+      screen.getByText("Turn failed"),
+    );
     Object.defineProperty(stackElement, "offsetHeight", {
       configurable: true,
       value: 24,
@@ -1167,6 +1217,38 @@ describe("FollowUpPromptBox", () => {
         screen.getByTestId("prompt-box").getAttribute("data-compact"),
       ).toBe("true"),
     );
+  });
+
+  it("defers collapse until the changed-files button above the editor is released", () => {
+    mocks.isCompactViewport = true;
+    vi.useFakeTimers();
+    try {
+      render(
+        <FollowUpPromptBox
+          {...createFollowUpPromptBoxProps({ kind: "ready" })}
+          stack={<button type="button">Changed files</button>}
+        />,
+      );
+      const input = screen.getByRole("textbox", { name: "Follow-up prompt" });
+      const button = screen.getByRole("button", { name: "Changed files" });
+      const box = screen.getByTestId("prompt-box");
+
+      act(() => input.focus());
+      fireEvent.pointerDown(button, { button: 0, pointerType: "mouse" });
+      act(() => button.focus());
+      act(() => {
+        vi.advanceTimersByTime(80);
+      });
+      expect(box.getAttribute("data-compact")).toBe("false");
+
+      fireEvent.pointerUp(button);
+      act(() => {
+        vi.advanceTimersByTime(40);
+      });
+      expect(box.getAttribute("data-compact")).toBe("true");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stays expanded while a composer overlay trigger is held", () => {

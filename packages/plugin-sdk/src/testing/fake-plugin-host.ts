@@ -1,3 +1,5 @@
+import { testProducts } from "../injection.js";
+import { createProducts } from "../internal/thread-service.js";
 import { experimental_PluginRpcCallError } from "../rpc-contract.js";
 import {
   rpcInvalidationTags,
@@ -30,7 +32,12 @@ import {
   normalizeMentionProviderRegistration,
   normalizePluginAgentConfiguration,
   normalizePluginMcpServers,
+  normalizePluginSourceTools,
+  normalizePluginToolSourceRegistration,
   type NormalizedPluginMcpServer,
+  type NormalizedPluginSourceTool,
+  type NormalizedPluginSourceToolNamespace,
+  type NormalizedPluginToolSource,
   normalizeRealtimePayload,
   normalizeRpcJsonResult,
   readPluginRpcRefusal,
@@ -45,13 +52,12 @@ import {
   registerSettingDescriptors,
   runPluginStorageMigrations,
   undeclaredIconProblem,
-  validateBackgroundServiceRegistration,
+  createBackgroundRegistrar,
   validatePluginAiServiceDeclaration,
   validatePluginProviderDeclaration,
   validatePluginProviderEnvEntries,
   validateProviderEnvContribution,
   validateRpcValue,
-  validateScheduleRegistration,
   validateSettingsUpdate,
   type NormalizedPluginProviderDeclaration,
 } from "../internal/host-policy.js";
@@ -70,7 +76,6 @@ import type {
   PluginRowPresentation,
   PluginAgentToolResult,
   PluginAgents,
-  PluginBackground,
   PluginCli,
   PluginCliCommandInfo,
   PluginCliContext,
@@ -503,7 +508,9 @@ export interface FakePluginBehaviorDrivers {
    * Call a registered agent tool the way a provider tool-call would:
    * arguments go through the tool's parse step (zod-validated for zod
    * registrations; a parse failure throws), then execute. `ctx` fields
-   * default to "thread-test"/"project-test" and a fresh signal.
+   * default to "thread-test"/"project-test"/"call-test" and a fresh signal.
+   * A name that is no registered tool goes to the tool source when the last
+   * `experimental_resolveToolSource` listed it, as bb routes it.
    */
   callAgentTool(
     name: string,
@@ -529,6 +536,16 @@ export interface FakePluginBehaviorDrivers {
   experimental_resolveMcpServers(
     context: PluginAgentConfigurationContext,
   ): Promise<NormalizedPluginMcpServer[]>;
+  /** Evaluate `bb.agents.experimental_registerToolSource`'s `list` with
+   * production validation and order: entries that break a rule are left out
+   * and logged; with no source, a throw or a malformed result the answer is
+   * empty. The listed names become callable with `callAgentTool`. */
+  experimental_resolveToolSource(
+    context: PluginAgentConfigurationContext,
+  ): Promise<{
+    tools: NormalizedPluginSourceTool[];
+    namespaces: NormalizedPluginSourceToolNamespace[];
+  }>;
   resolveProviderEnv(
     providerId: string,
     context: ExperimentalPluginProviderEnvContext,
@@ -1005,28 +1022,14 @@ function createFakePluginHostInternal(
   // --- background ---
   const services: FakeServiceRecord[] = [];
   const schedules: FakeScheduleRecord[] = [];
-  const background: PluginBackground = {
-    service(name, service) {
-      assertLive();
-      services.push(
-        validateBackgroundServiceRegistration(name, service, services),
-      );
+  const background = createBackgroundRegistrar(
+    assertLive,
+    services,
+    schedules,
+    (expression) => {
+      CronExpressionParser.parse(expression);
     },
-    schedule(name, cron, fn) {
-      assertLive();
-      schedules.push(
-        validateScheduleRegistration(
-          name,
-          cron,
-          fn,
-          schedules,
-          (expression) => {
-            CronExpressionParser.parse(expression);
-          },
-        ),
-      );
-    },
-  };
+  );
 
   // --- cli ---
   const cliRecord: { registration: FakeCliRecord | null } = {
@@ -1076,6 +1079,8 @@ function createFakePluginHostInternal(
         context: PluginAgentConfigurationContext,
       ) => readonly ExperimentalPluginMcpServer[] | null)
     | null = null;
+  let toolSource: NormalizedPluginToolSource | null = null;
+  let sourceToolNames = new Set<string>();
   function registerProviderDeclaration(
     declaration: PluginProviderDeclaration,
   ): { dispose(): void } {
@@ -1184,6 +1189,17 @@ function createFakePluginHostInternal(
         );
       }
       mcpServersProvider = provider;
+    },
+    experimental_registerToolSource(source) {
+      assertLive();
+      if (toolSource !== null) {
+        throw new Error("agent tool source is already registered");
+      }
+      toolSource = normalizePluginToolSourceRegistration({
+        pluginId,
+        declaredIconNames,
+        source,
+      });
     },
     registerTool(tool: {
       name: string;
@@ -1767,6 +1783,13 @@ function createFakePluginHostInternal(
   };
 
   const hostLifetime = new AbortController();
+  Object.defineProperty(bb, testProducts, {
+    value: createProducts(
+      () => sdk,
+      threadEventHandlers["experimental_thread.events"],
+    ).bind(hostLifetime.signal),
+  });
+
   async function disposeHost(cleanupStorage: boolean): Promise<void> {
     if (disposed) return;
     disposed = true;
@@ -1944,6 +1967,28 @@ function createFakePluginHostInternal(
       } catch (error) {
         emitLog("warn", `agent MCP servers failed: ${errorMessage(error)}`);
         return [];
+      }
+    },
+    async experimental_resolveToolSource(context) {
+      assertLive();
+      sourceToolNames = new Set();
+      if (toolSource === null) return { tools: [], namespaces: [] };
+      const pluginMetadata = deepFreezePluginMetadata(
+        validatePluginMetadata(context.pluginMetadata ?? {}),
+      );
+      try {
+        const { tools, namespaces, problems } = normalizePluginSourceTools(
+          toolSource.list({ ...context, pluginMetadata }),
+        );
+        for (const problem of problems) emitLog("warn", problem);
+        const listed = tools.filter(
+          (tool) => !agentTools.some((record) => record.name === tool.name),
+        );
+        sourceToolNames = new Set(listed.map((tool) => tool.name));
+        return { tools: listed, namespaces };
+      } catch (error) {
+        emitLog("warn", `agent tool source failed: ${errorMessage(error)}`);
+        return { tools: [], namespaces: [] };
       }
     },
     async resolveProviderEnv(providerId, context) {
@@ -2358,6 +2403,14 @@ function createFakePluginHostInternal(
 
     async callAgentTool(name, input, ctx) {
       const record = agentTools.find((tool) => tool.name === name);
+      if (!record && toolSource !== null && sourceToolNames.has(name)) {
+        return toolSource.execute(name, input, {
+          threadId: ctx?.threadId ?? "thread-test",
+          projectId: ctx?.projectId ?? "project-test",
+          callId: ctx?.callId ?? "call-test",
+          signal: ctx?.signal ?? new AbortController().signal,
+        });
+      }
       if (!record) {
         throw new Error(`no agent tool "${name}" is registered`);
       }
@@ -2370,6 +2423,7 @@ function createFakePluginHostInternal(
       return record.execute(parsed.value, {
         threadId: ctx?.threadId ?? "thread-test",
         projectId: ctx?.projectId ?? "project-test",
+        callId: ctx?.callId ?? "call-test",
         signal: ctx?.signal ?? new AbortController().signal,
       });
     },

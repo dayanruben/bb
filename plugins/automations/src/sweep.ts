@@ -15,6 +15,7 @@ import {
   readRetryHandoff,
   RETRY_DECISION_WAIT_MS,
   type RetryHandoff,
+  type GetRetryDecisions,
   type RetryHandoffApi,
 } from "./retry-handoff.js";
 import { publishAutomationChange } from "./realtime.js";
@@ -25,6 +26,7 @@ import {
   executeAgentRun,
   executeScriptRun,
   type AgentRunApi,
+  type AgentThreads,
   type ScriptRunApi,
 } from "./run.js";
 import {
@@ -63,7 +65,11 @@ function buildScheduleFailureHandler(
 async function readFailedRunHandoff(
   bb: RetryHandoffApi & Pick<BbPluginApi, "log">,
   db: Db,
-  args: { automation: AutomationRow; now: number },
+  args: {
+    automation: AutomationRow;
+    now: number;
+    getRetryDecisions?: GetRetryDecisions;
+  },
 ): Promise<RetryHandoff> {
   const [latestRun] = listAutomationRuns(db, {
     automationId: args.automation.id,
@@ -83,6 +89,7 @@ async function readFailedRunHandoff(
     handoff = await readRetryHandoff(bb, {
       threadId: latestRun.threadId,
       failedAt: latestRun.finishedAt,
+      getRetryDecisions: args.getRetryDecisions,
       now: args.now,
     });
   } catch (error) {
@@ -106,12 +113,14 @@ async function processDueAutomation(
   bb: SweepApi,
   db: Db,
   args: {
+    threads: AgentThreads;
     pluginDataDir: string;
     automation: AutomationRow;
     now: number;
     agentHostsAvailable: boolean;
     resolveWorkingDirectory: ScriptWorkingDirectoryResolver;
     scriptRuns: ScriptRunScope;
+    getRetryDecisions?: GetRetryDecisions;
   },
 ): Promise<void> {
   if (args.automation.nextRunAt === null) return;
@@ -143,6 +152,7 @@ async function processDueAutomation(
   const handoff: RetryHandoff =
     execution.mode === "agent"
       ? await readFailedRunHandoff(bb, db, {
+          getRetryDecisions: args.getRetryDecisions,
           automation: args.automation,
           now: args.now,
         })
@@ -166,6 +176,7 @@ async function processDueAutomation(
   });
   if (execution.mode === "agent") {
     await executeAgentRun(bb, db, {
+      threads: args.threads,
       automation: args.automation,
       run: claim.run,
       execution,
@@ -209,9 +220,11 @@ export async function sweepDueAutomations(
   bb: SweepApi,
   db: Db,
   args: {
+    threads: AgentThreads;
     pluginDataDir: string;
     serverHostId: string | null;
     scriptRuns: ScriptRunScope;
+    getRetryDecisions?: GetRetryDecisions;
     now?: number;
   },
 ): Promise<void> {
@@ -227,6 +240,8 @@ export async function sweepDueAutomations(
   for (const automation of due) {
     try {
       await processDueAutomation(bb, db, {
+        threads: args.threads,
+        getRetryDecisions: args.getRetryDecisions,
         pluginDataDir: args.pluginDataDir,
         automation,
         now,
@@ -240,20 +255,4 @@ export async function sweepDueAutomations(
       );
     }
   }
-}
-
-export function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const settle = () => {
-      clearTimeout(timeout);
-      signal.removeEventListener("abort", settle);
-      resolve();
-    };
-    const timeout = setTimeout(settle, ms);
-    signal.addEventListener("abort", settle, { once: true });
-  });
 }

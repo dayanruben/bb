@@ -397,6 +397,12 @@ Authoring a plugin
   bb plugin new <name>           Scaffold ./bb-plugin-<name> (backend, sidebar
                                  page, `bb <name>` command, skill) and install
                                  its npm dependencies; no server required
+  bb plugin new <name> --next    Opt the todo server and app into SDK Next
+  bb plugin doctor [path] [--json]  Check local entries, SDK dependency
+                                 placement and detected Next minimum
+  bb plugin graph [--json]       Show active and waiting server Contexts,
+                                 services they provide, require and lack
+  bb plugin graph --legacy       Filter to explicit @bb/legacy dependencies
   bb plugin install .            Register the directory in place
   bb plugin dev [path]           Watch sources, rebuild, and reload the
                                  installed plugin on every save
@@ -406,7 +412,8 @@ Authoring a plugin
                                  type pins to this bb; keep the SDK in
                                  dependencies when an entry needs its own
                                  SDK install; --check reports stale pins
-                                 and the wrong dependency field
+                                 and the wrong dependency field. Without
+                                 --check, raise low detected Next floors
   bb plugin migrate [path] [--yes]  Move a plugin that vendors types/ to the
                                  @get-bb/plugin-sdk npm package
   bb plugin publish --check [dir] [--source github|npm] [--offline] [--json]
@@ -416,6 +423,82 @@ Authoring a plugin
                                  tags, or publishes; exits 1 on errors.
                                  --offline skips the live catalog, GitHub,
                                  and npm lookups
+
+SDK Next is opt-in per entry. The --next starter uses Valibot for RPC
+schemas; the default starter still uses Zod. Both implement Standard Schema.
+With SDK 0.6.270+, bb converts supported synchronous Valibot schemas for
+RPC discovery on the server. Value imports from @get-bb/plugin-sdk/next
+are bundled from dependencies; Git installs omit devDependencies. Doctor,
+build and publish --check compare the declared SDK and engines.bbPluginSdk
+against detected helpers, not every API call. Review the floor for indirect
+uses. After install, read the same graph from (await sdk.plugins.list()).plugins:
+each optional context has state, provides, requires and missing. Optional
+lookups, remote calls and app slots are not required service edges.
+
+In SDK 0.6.272+, import core tokens from @get-bb/plugin-sdk/next and
+declare them in each entry. For example, inject: { cli, storage, bb: legacy }
+provides ctx.cli, ctx.storage and ctx.bb. Server tokens are cli, logger,
+settings, storage and legacy. Apps can request slots, threads (0.6.277+) and legacy. Hosts
+can request paths on the worker and legacy on each invocation. The
+legacy token is never implicit. Look for @bb/legacy in the server graph;
+older built helpers may have implicit access without declaring it.
+
+SDK 0.6.279+: inject hosts. Use ctx.hosts.list(), ctx.hosts.byId(id).get() and ctx.hosts.onChange(listener) for machine changes and reconnects. Return the disposer from a scoped effect.
+In an app, useObserve(ctx.hosts.byId(id).observe()) reads a host from the live host list. Only ready snapshots have non-null data.
+
+SDK 0.6.280+: inject environments. Use ctx.environments.list({ limit: 20 }) and ctx.environments.byId(id).repos(). Creation requires hold: "plugin" or "user"; the caller provides no plugin ID.
+In an app, useObserve(ctx.environments.byId(id).observe()) reads the existing live detail cache. Ready data is the environment record, not the legacy hook's display labels.
+
+SDK 0.6.281+: inject projects. Use ctx.projects.list({ includePersonal: true }) and ctx.projects.byId(id) for project operations. Branches require a hostId; choose at most one hostId or environmentId for routed file reads.
+In an app, useObserve(ctx.projects.byId(id).observe()) reads project data from the project list, including the personal project.
+
+SDK 0.6.274 adds the server token background. During apply register
+ctx.background.service(name, start) or ctx.background.schedule(name, cron, work).
+Each attempt or cron invocation gets a fresh run.signal, run.effect and
+run.sleep(ms). Sleep resolves on cancellation; check run.signal.aborted
+before doing more work. Use ctx.effect for activation-wide resources.
+
+SDK 0.6.275 adds the server token threads. In handlers or workers, call
+ctx.threads.retry(threadId, { turnRequestId, sendAt, reason }) to retry
+a failed turn. Pass a row from ctx.threads.queue.list({ threadId }) to
+ctx.threads.queue.send(row) or ctx.threads.queue.cancel(row). A send or
+retry can still return delivery: "queued".
+
+SDK 0.6.276 adds thread handles. const thread = ctx.threads.byId(id)
+does no I/O. Use await thread.get(), await thread.send("Continue"),
+await thread.wait({ status: "idle", signal }), then await thread.output().
+ctx.threads.spawn(options) and thread.fork(options) return handles with
+an initial snapshot. Iterate thread.events.follow({ afterSeq, signal })
+for ordered events. Use thread.queue for one thread, ctx.threads.queue
+for workspace actions. Calls use the plugin's identity and lifetime.
+
+SDK 0.6.277 lets app entries inject threads for read-only snapshots.
+In an owned slot use useObserve(ctx.threads.byId(id).observe()) from
+@get-bb/plugin-sdk/next/react. Only status "ready" has a non-null thread.
+The last unsubscribe or app unload releases the watch.
+
+From SDK 0.6.269, share a `defineService("owner:name", methods)` declaration
+and use `ctx.provide(service, implementation)` on the server. Use
+`inject: { service }` for required local access or `remotes: { service }`
+for `ctx.remote.service` on a server or app. Methods marked `remote` or
+`stream` become RPC endpoints; `local` methods never cross that boundary.
+
+From SDK 0.6.271, mark a remote snapshot read with `stream({ input, output })`.
+After a successful change, including a CLI write, the server calls
+`ctx.invalidate(service, "list")`. In the app, use
+`const items = ctx.observe(ctx.remote.service.list)`. Read with
+`items.getSnapshot()` and subscribe with `items.subscribe(listener)`.
+Only subscribed reads stay live. Use ordinary methods for commands.
+Share a model with `defineClientService<Model>("owner:model")`,
+`ctx.provide(token, model)` and `ctx.service(token)` in app entries.
+
+From SDK 0.6.273, inject slots and register navigation or settingsSection
+from @get-bb/plugin-sdk/next/app. Use defineSlot<Props>("owner:name") for
+a plugin-owned outlet. In a mounted component, @get-bb/plugin-sdk/next/react
+provides usePluginContext<typeof app>(), createContextHook<typeof app>(),
+useObserve(ctx.remote.service.list) and useService(token). The owner of
+the contributing component supplies its Context, not the surrounding page.
+Run bb plugin new hello --next for a working example.
 
 Getting listed on bb-community is self-service; there is no pull request.
 Fill in `bbMarketplace` (a category, recommended; secondaryCategories and

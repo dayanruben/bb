@@ -58,15 +58,18 @@ import {
 import { executeScriptRun, reconcileRunningAutomationRuns } from "./run.js";
 import { createScriptWorkingDirectoryResolver } from "./working-directory.js";
 import { sweepDueAutomations } from "./sweep.js";
-import { createAutomationService } from "./service.js";
+import { createTestService as createAutomationService } from "./test-service.js";
 import { registerAutomationCli } from "./cli.js";
 import { automationScriptDir, scriptsRoot } from "./script-files.js";
-import plugin from "./server.js";
+import { testFactory } from "@get-bb/plugin-sdk/next";
+import entry from "./server.js";
 import {
   automationDetailResponseSchema,
   automationRunListResponseSchema,
   automationRunRpcResponseSchema,
 } from "./rpc-types.js";
+
+const plugin = testFactory(entry);
 
 const BASH_SCRIPT_RUNS_ARE_POSIX_ONLY =
   "script automations spawn `bash` by name, which Windows does not provide";
@@ -185,6 +188,15 @@ function legacyAutomationRow(
     ...overrides,
   };
 }
+
+const unusedThreads = {
+  byId(): never {
+    throw new Error("Unexpected thread lookup");
+  },
+  spawn(): never {
+    throw new Error("Unexpected thread creation");
+  },
+};
 
 function createAutomationServiceBb() {
   return {
@@ -956,6 +968,7 @@ describe("automation data access", () => {
       };
 
       await sweepDueAutomations(bb, db, {
+        threads: unusedThreads,
         pluginDataDir: "/tmp",
         serverHostId: "host_server",
         scriptRuns: createScriptRunScope(),
@@ -1105,6 +1118,7 @@ describe("automation service", () => {
     const db = createTestDb();
     const pluginDataDir = await mkdtemp(join(tmpdir(), "bb-auto-service-"));
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: createAutomationServiceBb(),
       db,
       pluginDataDir,
@@ -1223,6 +1237,7 @@ describe("automation service", () => {
     let serverHostId: string | null = null;
     bb.sdk.system.config = async () => ({ primaryHostId: serverHostId });
     const service = createAutomationService({
+      threads: unusedThreads,
       bb,
       db,
       pluginDataDir,
@@ -1254,6 +1269,7 @@ describe("automation service", () => {
     const db = createTestDb();
     const pluginDataDir = await mkdtemp(join(tmpdir(), "bb-auto-service-"));
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: createAutomationServiceBb(),
       db,
       pluginDataDir,
@@ -1393,6 +1409,7 @@ describe("automation service", () => {
       },
     };
     const service = createAutomationService({
+      threads: unusedThreads,
       bb,
       db,
       pluginDataDir: "/tmp",
@@ -1444,6 +1461,7 @@ describe("automation service", () => {
     await mkdir(scriptDir, { recursive: true });
     await writeFile(join(scriptDir, "old.sh"), "echo old\n");
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: createAutomationServiceBb(),
       db,
       pluginDataDir,
@@ -1518,6 +1536,7 @@ describe("automation service", () => {
     await mkdir(scriptDir, { recursive: true });
     await writeFile(join(scriptDir, args.storedName), "echo old\n");
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: createAutomationServiceBb(),
       db,
       pluginDataDir,
@@ -1573,6 +1592,7 @@ describe("automation service", () => {
     await writeFile(join(scriptDir, "old.sh"), "echo old\n");
     await writeFile(join(scriptDir, "keep.txt"), "keep\n");
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: createAutomationServiceBb(),
       db,
       pluginDataDir,
@@ -1632,6 +1652,7 @@ describe("automation service", () => {
         SELECT RAISE(ABORT, 'update rejected');
       END`);
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: createAutomationServiceBb(),
       db,
       pluginDataDir,
@@ -1689,6 +1710,7 @@ describe("automation service", () => {
         SELECT RAISE(ABORT, 'update rejected');
       END`);
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: createAutomationServiceBb(),
       db,
       pluginDataDir,
@@ -1728,6 +1750,7 @@ describe("automation CLI --script-file", () => {
     const reads: FileReadCall[] = [];
     const serviceBb = createAutomationServiceBb();
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: serviceBb,
       db,
       pluginDataDir,
@@ -2550,6 +2573,7 @@ describe("script project context", () => {
         limit: 1,
       });
       const service = createAutomationService({
+        threads: unusedThreads,
         bb: {
           ...bb,
           sdk: {
@@ -3034,6 +3058,7 @@ describe("automation CLI agent provider and model defaults", () => {
       },
     };
     const service = createAutomationService({
+      threads: unusedThreads,
       bb: { ...serviceBb, sdk: sdk as never },
       db,
       pluginDataDir,

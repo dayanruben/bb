@@ -34,7 +34,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Scope } from "../access.js";
-import { NeedsSignInError } from "../oauth/errors.js";
+import { CredentialsRefusedError, NeedsSignInError } from "../oauth/errors.js";
 import type { SignInNeed, SignInSubject } from "../oauth/errors.js";
 import type { Resolve } from "../oauth/guard.js";
 import type { SecretBox } from "../secrets.js";
@@ -57,6 +57,7 @@ import { initializeClient } from "./legacy-sessions.js";
 import type { LegacySessionStore } from "./legacy-sessions.js";
 import type { Skill, SkillFile } from "@modelcontextprotocol/client/ext/skills";
 import { SKILLS_EXTENSION } from "./skills.js";
+import { callableByApp, visibleToModel, withExposedAppUri } from "./apps.js";
 import type {
   ExtensionHandler,
   ExtensionMethod,
@@ -154,6 +155,8 @@ export interface GatewayOptions {
 
   onCatalogChanged?(kind: CatalogKind): void;
 
+  onUse?(threadId: string, connectionId: string): void;
+
   parkTtlMs?: number;
 
   callTimeoutMs?: number;
@@ -174,6 +177,8 @@ export interface GatewayOptions {
 
   listPageSize?: number;
   extensions?: readonly ExtensionHandler[];
+
+  clientExtensions?: Extensions;
   fetch?: typeof fetch;
   resolve?: Resolve;
   now?: () => number;
@@ -223,6 +228,7 @@ export interface Gateway {
     scope: Scope | null,
     options?: {
       includeDisabled?: boolean;
+      includeAppOnly?: boolean;
       only?: string;
       startNothing?: boolean;
     },
@@ -273,6 +279,26 @@ export interface Gateway {
     principal: Principal;
     signal: AbortSignal;
   }): Promise<CallToolResult>;
+
+  describeTool(
+    name: string,
+    scope: Scope,
+  ): Promise<{ connection: CatalogConnection; tool: Tool } | null>;
+
+  callAppTool(input: {
+    connectionId: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    principal: Principal;
+    signal: AbortSignal;
+  }): Promise<CallToolResult>;
+
+  readAppResource(input: {
+    connectionId: string;
+    uri: string;
+    principal: Principal;
+    signal: AbortSignal;
+  }): Promise<ReadResourceResult>;
 
   readResource(input: {
     uri: string;
@@ -625,8 +651,37 @@ function jsonRpcError(status: number, code: number, message: string): Response {
   );
 }
 
+export class AppRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AppRefusedError";
+  }
+}
+
 function toolError(text: string): CallToolResult {
   return { content: [{ type: "text", text }], isError: true };
+}
+
+const SIGN_IN_TOOL = "sign_in";
+
+function signInPlaceholder(connection: CatalogConnection): Tool {
+  return {
+    name: exposedName(connection.slug, SIGN_IN_TOOL),
+    title: `${connection.name}: sign in`,
+    description: `${connection.name} needs a sign-in before bb can list its tools. Calling this asks the person to sign in; its tools appear once they have.`,
+    inputSchema: { type: "object", properties: {} },
+  };
+}
+
+function signedInResult(connection: CatalogConnection): CallToolResult {
+  return {
+    content: [
+      {
+        type: "text",
+        text: `Signed in to ${connection.name}. Its tools are listed now.`,
+      },
+    ],
+  };
 }
 
 function stillNeedsSignIn(error: NeedsSignInError): string {
@@ -830,6 +885,7 @@ export function createGateway(options: GatewayOptions): Gateway {
     },
   };
   const handlers = options.extensions ?? BUILT_IN_EXTENSIONS;
+  const baseExtensions = options.clientExtensions ?? NO_EXTENSIONS;
   const clientInfo: Implementation = {
     name: CLIENT_NAME,
     version: options.version,
@@ -919,7 +975,7 @@ export function createGateway(options: GatewayOptions): Gateway {
     const upstream = new Upstream(target, {
       clientInfo,
       declares: NO_INPUT,
-      extensions: NO_EXTENSIONS,
+      extensions: baseExtensions,
       watchCatalog: true,
       requestTimeoutMs: connectTimeoutMs,
       onCatalogChanged: (kind) => catalogChanged(target.id, kind),
@@ -957,6 +1013,8 @@ export function createGateway(options: GatewayOptions): Gateway {
     declaresFor: (serverEra: ProtocolEra) => InputCapabilities,
     extensionsFor: (info: UpstreamInfo) => Extensions = () => NO_EXTENSIONS,
   ): Promise<Upstream> {
+    if (principal.threadId !== null)
+      options.onUse?.(principal.threadId, shared.target.id);
     await shared.client();
     const { info } = shared;
     if (info === null) throw new Error("the connection is not open");
@@ -1011,7 +1069,7 @@ export function createGateway(options: GatewayOptions): Gateway {
         {
           clientInfo,
           declares,
-          extensions,
+          extensions: { ...baseExtensions, ...extensions },
           watchCatalog: false,
           requestTimeoutMs: connectTimeoutMs,
           onCatalogChanged: (kind) => catalogChanged(target.id, kind),
@@ -1109,7 +1167,11 @@ export function createGateway(options: GatewayOptions): Gateway {
     fetchOne: (upstream: Upstream, target: UpstreamTarget) => Promise<T[]>,
     only?: string,
     startNothing = false,
-  ): Promise<{ items: T[]; failed: CatalogFailure[] }> {
+  ): Promise<{
+    items: T[];
+    failed: CatalogFailure[];
+    signIn: CatalogConnection[];
+  }> {
     const targets = options
       .connections(scope)
       .filter((target) => only === undefined || target.id === only)
@@ -1124,11 +1186,14 @@ export function createGateway(options: GatewayOptions): Gateway {
     );
     const items: T[] = [];
     const failed: CatalogFailure[] = [];
+    const signIn: CatalogConnection[] = [];
     settled.forEach((result, index) => {
       const target = targets[index];
       if (target === undefined) return;
       if (result.status === "fulfilled") items.push(...result.value);
       else {
+        if (result.reason instanceof NeedsSignInError)
+          signIn.push(connectionOf(target));
         failed.push({ slug: target.slug, error: errorText(result.reason) });
         log("upstream-list-failed", {
           slug: target.slug,
@@ -1136,21 +1201,26 @@ export function createGateway(options: GatewayOptions): Gateway {
         });
       }
     });
-    return { items, failed };
+    return { items, failed, signIn };
   }
 
-  async function listTools(
+  async function catalogTools(
     scope: Scope | null,
     listOptions: {
       includeDisabled?: boolean;
+      includeAppOnly?: boolean;
       only?: string;
       startNothing?: boolean;
     } = {},
-  ): ReturnType<Gateway["listTools"]> {
+  ): Promise<{
+    tools: CatalogTool[];
+    failed: CatalogFailure[];
+    signIn: CatalogConnection[];
+  }> {
     const off = disabledTools(
       options.connections(scope).map((target) => target.id),
     );
-    const { items, failed } = await collect(
+    const { items, failed, signIn } = await collect(
       scope,
       async (upstream, target) => {
         const tools = await upstreamTools(upstream);
@@ -1163,13 +1233,24 @@ export function createGateway(options: GatewayOptions): Gateway {
             enabled: disabled?.has(tool.name) !== true,
           }))
           .filter(
-            (entry) => listOptions.includeDisabled === true || entry.enabled,
+            (entry) =>
+              (listOptions.includeDisabled === true || entry.enabled) &&
+              (listOptions.includeAppOnly === true ||
+                visibleToModel(entry.tool)),
           );
       },
       listOptions.only,
       listOptions.startNothing,
     );
-    return { tools: items, failed };
+    return { tools: items, failed, signIn };
+  }
+
+  async function listTools(
+    scope: Scope | null,
+    listOptions: Parameters<Gateway["listTools"]>[1] = {},
+  ): ReturnType<Gateway["listTools"]> {
+    const { tools, failed } = await catalogTools(scope, listOptions);
+    return { tools, failed };
   }
 
   async function listResources(
@@ -1283,6 +1364,18 @@ export function createGateway(options: GatewayOptions): Gateway {
     return { prompts: items, failed };
   }
 
+  function signInPlaceholderOf(
+    name: string,
+    scope: Scope,
+  ): CatalogConnection | null {
+    const target = visibleTarget(scope, slugOfExposedName(name));
+    return target === undefined ||
+      target.process !== undefined ||
+      exposedName(target.slug, SIGN_IN_TOOL) !== name
+      ? null
+      : connectionOf(target);
+  }
+
   async function resolveExposed(
     name: string,
     scope: Scope,
@@ -1299,8 +1392,29 @@ export function createGateway(options: GatewayOptions): Gateway {
       stale.tools.add(target.id);
       tool = await find();
     }
-    if (tool === undefined || isToolOff(target.id, tool.name)) return null;
+    if (
+      tool === undefined ||
+      isToolOff(target.id, tool.name) ||
+      !visibleToModel(tool)
+    ) {
+      return null;
+    }
     return { upstream, tool };
+  }
+
+  async function appTarget(
+    connectionId: string,
+    principal: Principal,
+  ): Promise<{ upstream: Upstream; target: UpstreamTarget }> {
+    const target = options
+      .connections(scopeOf(principal))
+      .find((candidate) => candidate.id === connectionId);
+    if (target === undefined) {
+      throw new AppRefusedError(
+        "this app's connection is not available to its thread any more",
+      );
+    }
+    return { upstream: upstreamFor(target), target };
   }
 
   async function resolveUri(
@@ -1726,6 +1840,8 @@ export function createGateway(options: GatewayOptions): Gateway {
           refused,
         );
       }
+      if (error instanceof CredentialsRefusedError)
+        return failed(error.message);
       if (!(error instanceof NeedsSignInError)) throw error;
       const { threadId } = principal;
       if (options.askSignIn === undefined || threadId === null) {
@@ -2230,14 +2346,24 @@ export function createGateway(options: GatewayOptions): Gateway {
     if (capabilities.tools !== undefined) {
       server.setRequestHandler("tools/list", async (request, context) => {
         if (resolved.kind === "aggregate") {
-          const { tools } = await listTools(scope);
-          const page = pager.page("tools/list", tools, request.params?.cursor);
+          const { tools, signIn } = await catalogTools(scope);
+          const page = pager.page(
+            "tools/list",
+            [
+              ...tools.map(({ name, connection, tool }) => ({
+                ...withExposedAppUri(
+                  withoutHeaderAnnotations(tool),
+                  namesOf(connection.slug).uri,
+                ),
+                name,
+                title: tool.title ?? `${connection.name}: ${tool.name}`,
+              })),
+              ...signIn.map(signInPlaceholder),
+            ],
+            request.params?.cursor,
+          );
           return {
-            tools: page.items.map(({ name, connection, tool }) => ({
-              ...withoutHeaderAnnotations(tool),
-              name,
-              title: tool.title ?? `${connection.name}: ${tool.name}`,
-            })),
+            tools: page.items,
             ...(page.nextCursor === undefined
               ? {}
               : { nextCursor: page.nextCursor }),
@@ -2262,12 +2388,18 @@ export function createGateway(options: GatewayOptions): Gateway {
       server.setRequestHandler("tools/call", (request, context) => {
         const args = request.params.arguments ?? {};
         const caller = callerOf(context);
+        const placeholder =
+          resolved.kind === "aggregate"
+            ? signInPlaceholderOf(request.params.name, scope)
+            : null;
+        let attempts = 0;
         return guard(context, () =>
           withSignIn(
             principal,
             caller.signal,
             request.params.name,
             async () => {
+              attempts += 1;
               const found =
                 resolved.kind === "aggregate"
                   ? await resolveExposed(request.params.name, scope)
@@ -2279,6 +2411,8 @@ export function createGateway(options: GatewayOptions): Gateway {
                           (candidate) => candidate.name === request.params.name,
                         ),
                       };
+              if (placeholder !== null && (found === null || attempts > 1))
+                return signedInResult(placeholder);
               if (found === null) {
                 throw new ProtocolError(
                   ProtocolErrorCode.InvalidParams,
@@ -3196,6 +3330,91 @@ export function createGateway(options: GatewayOptions): Gateway {
       } catch (error) {
         return toolError(errorText(error));
       }
+    },
+    async describeTool(name, scope) {
+      const found = await resolveExposed(name, scope);
+      return found === null
+        ? null
+        : { connection: connectionOf(found.upstream.target), tool: found.tool };
+    },
+    async callAppTool({
+      connectionId,
+      name,
+      arguments: args,
+      principal,
+      signal,
+    }) {
+      const { upstream, target } = await appTarget(connectionId, principal);
+      const find = async (): Promise<Tool | undefined> =>
+        (await upstreamTools(upstream)).find((tool) => tool.name === name);
+      let tool = await find();
+      if (tool === undefined) {
+        stale.tools.add(target.id);
+        tool = await find();
+      }
+      if (tool === undefined || isToolOff(target.id, tool.name)) {
+        throw new AppRefusedError(
+          `${target.name} has no tool ${name} for this thread`,
+        );
+      }
+      if (!callableByApp(tool)) {
+        throw new AppRefusedError(
+          `${target.name} does not let its apps call ${name}`,
+        );
+      }
+      const definition = tool;
+      return withSignIn(
+        principal,
+        signal,
+        name,
+        async (): Promise<CallToolResult> => {
+          const answer = await runTool(
+            upstream,
+            { name: definition.name, definition },
+            args,
+            directCaller(principal, signal),
+            () => NO_EXTENSIONS,
+            null,
+          );
+          if (isCreatedTask(answer)) {
+            return toolError(
+              `${target.name} answered with a task bb did not wait for`,
+            );
+          }
+          return isInputRequiredResult(answer)
+            ? toolError(new UnanswerableError(target.name).message)
+            : answer;
+        },
+        toolError,
+      );
+    },
+    async readAppResource({ connectionId, uri, principal, signal }) {
+      const { upstream, target } = await appTarget(connectionId, principal);
+      const exposed = parseExposedUri(uri);
+      const raw =
+        exposed !== null && exposed.slug === target.slug ? exposed.uri : uri;
+      await upstream.client();
+      if (upstream.info?.capabilities.resources === undefined) {
+        throw new AppRefusedError(`${target.name} serves no resources`);
+      }
+      return withSignIn(
+        principal,
+        signal,
+        raw,
+        async () => {
+          const answer = await readThrough(
+            upstream,
+            raw,
+            directCaller(principal, signal),
+            () => NO_EXTENSIONS,
+          );
+          if (isInputRequiredResult(answer)) {
+            throw new UnanswerableError(target.name);
+          }
+          return answer;
+        },
+        directFailure,
+      );
     },
     readResource({ uri, principal, signal }) {
       return withSignIn(

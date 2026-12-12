@@ -3,6 +3,7 @@ import { invalidateTags, pluginTagScope } from "@bb/query-tags";
 import { QueryClient } from "@tanstack/react-query";
 import {
   createRpcQueryHooks,
+  watchRpcStream,
   type RpcQueryHost,
 } from "../internal/rpc-query-host.js";
 import * as React from "react";
@@ -132,6 +133,7 @@ import {
   type ExperimentalPanelTabs,
   type ExperimentalInfoSectionProps,
   type ExperimentalThreadTabProps,
+  type ExperimentalThreadInfoEnvironmentRowsProps,
   type ExperimentalSearchPickerOptionsArgs,
   type ExperimentalDetailRowProps,
   type ExperimentalInfoListProps,
@@ -180,7 +182,11 @@ import {
   type SourceCodeProps,
   type JsonValue,
 } from "@get-bb/plugin-sdk";
-import { matchesAppShortcutKey, pluginIdSchema } from "@bb/domain";
+import {
+  isMacKeyboardPlatform,
+  matchesAppShortcutKey,
+  pluginIdSchema,
+} from "@bb/domain";
 import {
   assertTestMessageSeq,
   assertTestSettingsTarget,
@@ -216,6 +222,7 @@ import {
   experimental_THREAD_INFO_SECTION_GROUPS,
 } from "../thread-info-groups.js";
 import {
+  createClientRegistry,
   collectPluginAppRegistrations,
   type CollectedPluginCommandRegistration,
   type CollectedPluginProviderIconRegistration,
@@ -392,7 +399,9 @@ interface TestComposerStore {
   subscribe(listener: () => void): () => void;
 }
 
+const appContexts = new WeakMap<object, object>();
 interface SlotEnv {
+  appContext: object | undefined;
   rpcQueryHost: RpcQueryHost;
   rpcClient: PluginRpcClient;
   rpcCalls: RpcCall[];
@@ -1774,6 +1783,20 @@ function TestThreadInfo({ threadId }: ExperimentalThreadTabProps) {
   return <section aria-label="Thread info" data-thread-id={threadId} />;
 }
 
+/** Stand-in for bb's environment Info rows; marks the environment it was given. */
+function TestThreadInfoEnvironmentRows({
+  environment,
+  omitRows = [],
+}: ExperimentalThreadInfoEnvironmentRowsProps) {
+  return (
+    <div
+      data-testid="bb-thread-info-environment-rows"
+      data-environment-id={environment?.id ?? ""}
+      data-omit-rows={omitRows.join(" ")}
+    />
+  );
+}
+
 /** Stand-in for bb's collapsible stack card; always shows its body. */
 function TestCollapsibleStackCard({
   label,
@@ -2152,7 +2175,12 @@ const testPluginSdkApp = {
       ] ?? null
     );
   },
-  experimental_matchesShortcutKey: matchesAppShortcutKey,
+  experimental_matchesShortcutKey: (event, key) =>
+    matchesAppShortcutKey(
+      event,
+      key,
+      isMacKeyboardPlatform(globalThis.navigator?.platform ?? ""),
+    ),
   experimental_sliceUtf16Head: sliceUtf16Head,
   experimental_searchPickerOptions: testSearchPickerOptions,
   experimental_ImageLightbox: TestImageLightbox,
@@ -2189,6 +2217,7 @@ const testPluginSdkApp = {
   experimental_Diff: TestDiff,
   experimental_InfoSection: TestInfoSection,
   experimental_ThreadInfo: TestThreadInfo,
+  experimental_ThreadInfoEnvironmentRows: TestThreadInfoEnvironmentRows,
   experimental_CollapsibleStackCard: TestCollapsibleStackCard,
   experimental_DetailRow: TestDetailRow,
   experimental_ThreadContextCardRow: TestThreadContextCardRow,
@@ -2468,7 +2497,11 @@ const testPluginSdkApp = {
 } satisfies PluginSdkApp;
 
 interface PluginRuntimeHost {
-  __bbPluginRuntime?: { pluginSdkApp?: unknown; react?: unknown };
+  __bbPluginRuntime?: {
+    pluginSdkApp?: unknown;
+    react?: unknown;
+    useAppContext?: () => object | undefined;
+  };
 }
 
 /**
@@ -2483,6 +2516,9 @@ export function installTestPluginRuntime(): void {
   host.__bbPluginRuntime = {
     ...host.__bbPluginRuntime,
     react: host.__bbPluginRuntime?.react ?? React,
+    useAppContext() {
+      return useSlotEnv("usePluginContext").appContext;
+    },
     pluginSdkApp: testPluginSdkApp,
   };
 }
@@ -2549,6 +2585,28 @@ export type PluginAppSource =
   | (() => Promise<PluginAppDefinition | PluginAppModule>);
 
 export interface LoadPluginAppOptions {
+  /** Injected host snapshots for app tests. */
+  hosts?: import("../resources.js").AppHosts;
+  projects?: import("../resources.js").AppProjects;
+  environments?: import("../resources.js").AppEnvironments;
+  /** Thread service double for an entry injecting threads. Omitted IDs report notFound. */
+  threads?: import("../client.js").AppThreads;
+  /** Owner for Context app service declarations. */
+  pluginId?: string;
+  /** Transport double for declared Context namespaces, scoped to this app generation. */
+  remote?: {
+    signal: AbortSignal;
+    onInvalidate?(
+      pluginId: string,
+      listener: (tags: readonly string[] | null) => void,
+    ): () => void;
+    call(
+      pluginId: string,
+      method: string,
+      input: unknown,
+      signal: AbortSignal,
+    ): Promise<unknown>;
+  };
   /**
    * Answer for `experimental_hasServers()` while the app definition runs.
    * Omitted → false, as in a web browser.
@@ -2577,16 +2635,78 @@ export async function loadPluginApp(
       "the bundle's default export is not definePluginApp(...) from @get-bb/plugin-sdk/app",
     );
   }
+  const remote = options.remote;
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+  });
+  const clients = createClientRegistry().stage(
+    options.pluginId ?? "test-plugin",
+    remote?.signal ?? new AbortController().signal,
+    async (read, signal, publish) => {
+      if (!remote) throw new Error("Missing test remote");
+      await watchRpcStream(
+        {
+          pluginId: read.pluginId,
+          queryClient,
+          call: (id, method, input, request) =>
+            remote.call(id, method, input, request ?? signal),
+          subscribe: (id) =>
+            remote.onInvalidate?.(id, (tags) => {
+              void invalidateTags(queryClient, pluginTagScope(id), tags);
+            }) ?? (() => {}),
+        },
+        read,
+        signal,
+        publish,
+      );
+    },
+    options.threads ?? {
+      byId(id) {
+        const source = {
+          getSnapshot: () => NOT_FOUND_THREAD,
+          subscribe: () => () => {},
+        };
+        return { id, observe: () => source };
+      },
+    },
+    {
+      ...(options.environments
+        ? { "@bb/environments": options.environments }
+        : {}),
+      ...(options.projects ? { "@bb/projects": options.projects } : {}),
+      ...(options.hosts ? { "@bb/hosts": options.hosts } : {}),
+    },
+  );
   loadingWithServers = options.hasServers ?? false;
+  let appContext: object | undefined;
+  let collected: ReturnType<typeof collectPluginAppRegistrations>;
   try {
-    const collected = collectPluginAppRegistrations(definition);
-    return {
-      ...collected,
-      ...capturedCommands(collected.commandPaletteActions),
-    };
+    collected = collectPluginAppRegistrations(
+      definition,
+      undefined,
+      undefined,
+      options.remote,
+      clients.binding,
+      {
+        pluginId: options.pluginId ?? "test-plugin",
+        capture(context) {
+          appContext = context;
+        },
+      },
+    );
+    if (appContext)
+      for (const items of Object.values(collected))
+        for (const registration of items)
+          appContexts.set(registration, appContext);
+    clients.commit();
   } finally {
     loadingWithServers = false;
   }
+  await Promise.allSettled(startedTestLazyLoads.splice(0));
+  return {
+    ...collected,
+    ...capturedCommands(collected.commandPaletteActions),
+  };
 }
 
 function capturedCommands(
@@ -2786,6 +2906,8 @@ export interface RenderSlotOptions<
    * message (what the real rpc client surfaces).
    */
   rpc?: PluginRpcTestHandlers<Contract>;
+  /** Explicit Context double when testing a standalone component rather than a captured registration. */
+  appContext?: object;
   experimental_rpcContract?: NoInfer<Contract>;
   /** `useSettings()` values; omitted → `{ values: undefined, isLoading: false }`. */
   settings?: Record<string, string | number | boolean>;
@@ -3913,6 +4035,7 @@ export function renderSlot<
     call: (_pluginId, method, input) => callRpc(method, input),
   };
   const env: SlotEnv = {
+    appContext: appContexts.get(registration) ?? options.appContext,
     rpcQueryHost,
     rpcClient,
     rpcCalls,

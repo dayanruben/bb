@@ -1,0 +1,163 @@
+# Plugin SDK parity inventory
+
+Use this report when changing the existing SDK or planning a Context service.
+A decision for every API is the goal. A duplicate of every method on `/next`
+is not. This is repository tooling, not a change to the default plugin starter.
+
+## Run it
+
+From the repository root, rebuild declarations after changing the SDK or
+switching branches. The report reads the **built** portable declarations,
+not the working tree's source files.
+
+```sh
+pnpm exec turbo run build:types --filter=@get-bb/plugin-sdk
+pnpm plugin-sdk:parity
+pnpm plugin-sdk:parity --prefix bb.sdk.threads
+pnpm --silent plugin-sdk:parity --json > parity.json
+pnpm plugin-sdk:parity --check
+```
+
+`--prefix` matches names, for example `app.slots`, `host`, or
+`./app#BbNavigate`. It only filters the display. `--check` skips plugin
+analysis (`adoptionScanned: false`); it does not mean zero references.
+For entry style and explicit legacy injection, use
+`pnpm plugin-sdk:migration-report --legacy` instead.
+
+## Read the results
+
+The runtime summary counts distinct callable and leaf property paths rooted
+at `BbPluginApi` (`bb`), `PluginAppBuilder` (`app`) and
+`ExperimentalHostRpcContext` (`host`). Nested SDK objects such as
+`bb.sdk.threads.queue` are traversed, not counted as one capability.
+The experimental count means a path contains an `experimental_` segment.
+
+JSON includes two other **overlapping** views: public type and value exports
+by subpath, and direct callable members of exported contracts, including
+handles such as `PluginSettingsHandle.get`. Don't sum the views. `preview`
+indexes Next separately, including Context paths with canonical injection
+aliases (`ctx`, `appCtx`, `worker`, `call`) and without the legacy bridge.
+New Next-only methods do not inflate migration coverage.
+
+For each source key:
+
+- **Availability**: only `available` means usable without injecting legacy.
+  `partial` covers a subset. `in-review`, `planned` and `unmapped` get no
+  credit, even if a proposed target now exists (`targetDeclared`).
+  `unchanged` covers retained imports; `not-applicable` records exclusions.
+- **Implementation**: `adapter` forwards through the existing API; `shared`
+  identifies a common implementation or registrar used by both paths.
+  For example, a typed slot can be available but still call the legacy
+  collector. `unknown` means not assessed, not a failed test.
+- **Compatibility**: `test-linked` points to relevant test files for review.
+  File existence is checked, not the adequacy of individual assertions.
+  The gate cannot prove behavior, matching signatures or implementation sharing.
+- **References**: `consumers` and `targetConsumers` list plugin directories
+  with static references to the respective declarations. For shared method
+  declarations, the scanner checks the receiver; uncertain references go in
+  `ambiguousConsumers`. The summary counts paths with references, not plugins.
+  A target like `ctx.provide` has multiple uses; a reference does not prove
+  that a particular source call migrated.
+
+The scanner follows manifest server, app and host entries and their relative
+imports, not arbitrary dependencies. Imports and type references can count;
+dynamic access, wrappers and code with incomplete types can be missed.
+Internal-only names/subpaths, payload fields, individual overloads, library
+methods, and arbitrary methods returned by functions are not separate keys.
+Keep the stable API audit, source/export checks and behavioral tests.
+
+## Update a decision
+
+The [decision file](../packages/plugin-sdk/scripts/parity-decisions.json)
+contains exact keys, grouped by area. The SDK test suite builds declarations
+and runs [the check](../packages/plugin-sdk/scripts/api-parity.test.mjs).
+A new nested method, handle method, or public export has no implicit default.
+
+1. Run the check and inspect unclassified or stale keys. Add or move each exact
+   key in the decision file. Don't regenerate an acceptance snapshot.
+2. Choose `expose`, `redesign`, `consolidate`, `retain`, `deprecate`, or
+   `omit`. Use `review` with `unmapped` for an explicit unresolved decision.
+   Explain deprecations and omissions. A declaration view can still need
+   review when a related runtime path has already migrated.
+3. For `available` or `partial`, use pairs such as
+   `["method bb.storage.experimental_directory", "ctx.storage.directory"]`,
+   specify the implementation and link SDK-relative compatibility tests.
+   For `in-review`, include a proposed target and review note. Revisit the
+   decision on landing. Update the Context probe for new injection families.
+4. Run `pnpm exec turbo run test --filter=@get-bb/plugin-sdk`. Duplicate and
+   stale keys, missing targets for credited mappings, invalid evidence paths
+   and unclassified APIs fail the test.
+
+## Hosts, environments and projects
+
+Of 66 existing SDK methods, 62 are available without `legacy` on the server.
+All 62 use the same caller-scoped SDK as the existing API. A synchronous
+`byId(id)` binds that ID without reading the resource. Related IDs remain
+explicit. Machine management (`ctx.hosts`) is separate from invoking a
+plugin on a daemon (`ctx.remote.host`).
+
+| Resource                                               | Available | Coverage                                                                                            |
+| ------------------------------------------------------ | --------: | --------------------------------------------------------------------------------------------------- |
+| [Hosts](https://github.com/get-bb/bb/pull/9549)        |   23 / 26 | Listing, creation, providers, machine lifecycle, repositories, paths and provider CLI jobs          |
+| [Environments](https://github.com/get-bb/bb/pull/9550) |   11 / 11 | Discovery, explicit holds, pagination, lifecycle, repositories, paths and commits                   |
+| [Projects](https://github.com/get-bb/bb/pull/9552)     |   28 / 29 | Execution, branches, files, prompt history, attachments, sources, folders and machine configuration |
+
+Two methods belong to the future workspace UI: `hosts.pickFolder` and
+`projects.sidebarBootstrap`. The existing SDK already deprecates
+`hosts.createJoinCode`; use machine creation and `enrollmentCommand()` instead.
+The one-off migration cleanup `hosts.experimental_deleteOldServerCopy` is
+intentionally omitted. All four remain on the existing SDK.
+
+App handles expose only `byId(id).observe()`. They read the shared host
+list, environment detail or project list. They do not replace richer UI
+hooks. The host change and reconnect listener is not a general replacement
+for `bb.sdk.subscribe`.
+
+Use `--json` to inspect actual references:
+
+- Keep Awake reads `ctx.hosts.list` and listens through `ctx.hosts.onChange`.
+  All three entries now run without `legacy`.
+- Git reads `appCtx.environments.byId().observe`. The scanner distinguishes
+  instantiated receiver types for the shared `AppResource<T>` declaration;
+  Git is not credited with observing hosts or projects.
+- Automations reads `ctx.projects.list` and `ctx.projects.byId().get`.
+  Git and Automations still need legacy for other operations.
+
+The SDK's `next-resources.test.ts` exercises dispatch across the three
+families, including owner attribution, nested IDs and cancellation.
+`apps/server/test/services/plugins/plugin-sdk.test.ts` compares representative
+requests. `apps/app/src/lib/app-resources.test.ts` verifies cache changes,
+shared subscriptions and teardown.
+
+## Thread handles
+
+Use `--prefix bb.sdk.threads` to review all 77 methods (15 experimental).
+The server and app probes derive their own injection tokens. For these
+services the scanner also visits the actual return type of `byId`. It doesn't
+infer a usable path from an exported interface alone. The parentheses in
+`ctx.threads.byId().send` stand for a call with the thread ID.
+
+| Review                                          | Source paths                     | Destination                                                                                                 |
+| ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [#9516](https://github.com/get-bb/bb/pull/9516) | 4 retry and queue operations     | `ctx.threads.retry` and workspace `ctx.threads.queue`                                                       |
+| [#9527](https://github.com/get-bb/bb/pull/9527) | 68 additional thread operations  | Collections and `ctx.threads.byId(id)`                                                                      |
+| Workspace/navigation design                     | 5 presentation operations        | `open`, `paneAction`, `sidebarPage`, `tabs.get`, `tabs.update` stay on the existing API pending that design |
+| [#9534](https://github.com/get-bb/bb/pull/9534) | App hook, separate from those 77 | `appCtx.threads.byId(id).observe()` with `useObserve` in React                                              |
+
+`archiveAll` and `archive` share a target: both archive one thread with
+cascade semantics. The two queue list contracts do **not** share a target.
+Use the workspace list for filters across threads, or the bound queue for
+one thread. Ordered `events.follow` is new; it does not replace a snapshot.
+
+Each source has one canonical destination. For alternate spellings, inspect
+`preview` in JSON. For example, Provider Retry can use the handle's
+`ctx.threads.byId().retry` rather than the collection's `ctx.threads.retry`.
+Use `--prefix ctx.threads` or `--prefix appCtx.threads` with `--json` to see
+those references.
+
+The 72 thread methods and the separate app snapshot mappings are now
+available without legacy. The SDK tests linked by the inventory cover
+contract families, not every individual option. The server's
+`apps/server/test/services/plugins/plugin-sdk.test.ts` compares requests
+and caller identity. The app's `apps/app/src/lib/thread-state.test.tsx`
+checks cache handoff, watch sharing and cancellation.

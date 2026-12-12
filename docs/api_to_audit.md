@@ -1,6 +1,6 @@
 # APIs To Audit
 
-Every public plugin API member ships with an `experimental_` prefix and an
+Outside the Next SDK, new public plugin APIs ship with an `experimental_` prefix and an
 entry here (see [AGENTS.md](../AGENTS.md), "CLI And Plugin API"). Each entry
 summarizes the API, names where its behavior is documented, and lists what
 must be settled before the prefix drops. Stabilizing means auditing the entry,
@@ -13,6 +13,173 @@ question.
 [provider-plugin-api.md](provider-plugin-api.md) /
 [provider-bridge-protocol.md](provider-bridge-protocol.md). An entry without
 a "Docs:" line has no owning doc, so it keeps the essential contract itself.
+
+For all Next APIs, the `/next` import path marks the preview. Use unprefixed
+names for exports, members, options and events. Keep audit entries until
+stabilization. Existing contracts accessed through `ctx.legacy` do not change.
+
+## Server Context preview (@get-bb/plugin-sdk/next)
+
+`definePlugin` opts one server entry into `apiVersion: "context-preview.1"`.
+As of SDK 0.6.272, `Context` provides signal, on, effect, get and provide
+plus declared dependencies. The core tokens are `logger`, `storage`,
+`settings`, `cli` and `legacy` on server; `slots` and `legacy` on app;
+`paths` on host workers and `legacy` on host invocations. Audit alias
+collisions, consumer isolation, graph visibility of `@bb/legacy`, old
+bundles with implicit access, and static report coverage. Plugins augment `Services`;
+`testFactory` adapts the entry for the backend test host.
+Provider Retry and Automations exercise the local service and RPC fallback.
+
+Docs: backend-context.md → Server Context preview; Plugin Guide →
+Server Context preview. Before stabilization settle service versioning,
+cross-package type distribution, cancellation, child ownership, dependency
+status, and the support window for older entry and artifact versions.
+This does not promise compatibility across preview revisions.
+
+## hosts resources (@get-bb/plugin-sdk/next, SDK 0.6.279)
+
+Use ctx.hosts.list(), ctx.hosts.byId(id).get() and ctx.hosts.onChange(listener) for machine changes and reconnects. Return the disposer from a scoped effect. In an app, useObserve(ctx.hosts.byId(id).observe()) reads a host from the live host list. Only ready snapshots have non-null data. Verify caller scope, ownership, cancellation and app cache release.
+
+## environments resources (@get-bb/plugin-sdk/next, SDK 0.6.280)
+
+Use ctx.environments.list({ limit: 20 }) and ctx.environments.byId(id).repos(). Creation requires hold: "plugin" or "user"; the caller provides no plugin ID. In an app, useObserve(ctx.environments.byId(id).observe()) reads the existing live detail cache. Ready data is the environment record, not the legacy hook's display labels. Verify caller scope, ownership, cancellation and app cache release.
+
+## projects resources (@get-bb/plugin-sdk/next, SDK 0.6.281)
+
+Use ctx.projects.list({ includePersonal: true }) and ctx.projects.byId(id) for project operations. Branches require a hostId; choose at most one hostId or environmentId for routed file reads. In an app, useObserve(ctx.projects.byId(id).observe()) reads project data from the project list, including the personal project. Verify caller scope, ownership, cancellation and app cache release.
+
+## Observable app threads (@get-bb/plugin-sdk/next, SDK 0.6.277)
+
+The app `threads` token exposes `AppThreads.byId` and `AppThread.observe`
+returning an `Observable<ThreadSnapshot>`. Git and GitHub PR Status use
+this instead of `experimental_useThread`. Audit sidebar-to-detail transitions,
+stable snapshots, subscription sharing and cleanup on app replacement.
+Test doubles: `LoadPluginAppOptions.threads` and `RenderSlotOptions.appContext`.
+See client-context.md and the frontend Context section in Plugin Guide.
+
+## Thread resources (@get-bb/plugin-sdk/next, SDK 0.6.276)
+
+`Threads.byId` binds a synchronous `Thread`; `spawn` and `fork` return a
+`CreatedThread` with its initial snapshot. Review `ThreadInput`, `SendOptions`,
+queue edit/version checks, interaction IDs, metadata ownership and creation
+attribution. List, search, count, batch relationships and metadata stay on the
+collection. Actions, messages, timeline, storage, environments, provider tasks
+and durable events belong to a handle. Check cancellation and cursor ordering
+for `events.follow` across replacement and interruption. No new transport.
+See backend-context.md → Thread handles and Plugin Guide → Server Context preview.
+
+## Threads and queued messages (@get-bb/plugin-sdk/next, SDK 0.6.275)
+
+The server token `threads` injects `Threads.retry` (`RetryOptions`) and
+`Threads.queue` (`ThreadQueue.list`, `send`, `cancel`, `QueueRow`,
+`QueueTarget`, `QueueSendMode`). Provider Retry, including its CLI,
+uses these without `legacy`. Stable and injected callers share per-plugin
+operations and the existing transport, not a new set of routes.
+
+Docs: backend-context.md → Threads and queued messages; Plugin Guide →
+Server Context preview. Audit row identity across queue changes, cancellation
+of pending reads, startup availability, delivery modes and plugin attribution
+when extending the thread surface. Submitted commands are not rolled back.
+
+## Background work (@get-bb/plugin-sdk/next, SDK 0.6.274)
+
+The server token `background` injects `Background.service` and
+`Background.schedule` over the existing supervisor and durable cron runner.
+Each attempt or invocation has its own `BackgroundRun.signal`, `effect` and
+`sleep`. Keep Awake, Automations and Push Notifications exercise retries,
+cooperative shutdown and schedule cancellation. No change to `PluginBackground`.
+
+Docs: backend-context.md → Background work; Plugin Guide → Background work.
+Before stabilization audit cleanup failures during crashes, uncooperative
+workers, async setup during shutdown and schedule status on cancellation.
+
+## Typed remote services (@get-bb/plugin-sdk/next)
+
+`defineRemote` maps aliases to existing contract methods. `Context.remote`
+implements `Remote.connect` and `Remote.discover` over the entry's scoped
+SDK. Provider Usage consumes v1 sources without requiring their migration.
+Git and the thread checkout display reuse one descriptor with the existing
+keyed query owner. No new RPC routes or automatic service publication.
+
+Docs: backend-context.md → Typed remote calls; Plugin Guide → Server
+Context preview. Before stabilization audit reserved aliases, compatibility
+of independently shipped schemas, error normalization, and cancellation
+of shared reads.
+
+## Host Context preview (@get-bb/plugin-sdk/next)
+
+`defineHostPlugin` exposes `HostContext`, `HostHandlers`, `HostCall` and
+`HostWorkerLease` on top of the existing v1 entry. `Remote.host` binds the
+server to its own host contract. Keep Awake adopts these independently.
+No changes to daemon protocols, artifact format or registration defaults.
+
+Docs: backend-context.md → Host Context preview; Plugin Guide → Host
+workers. Before stabilization audit synchronous first-call setup, recovery
+after setup failure, lease ownership, reserved client method names, and
+the support window for older worker runtimes.
+
+## Frontend Context preview (@get-bb/plugin-sdk/next)
+
+`defineAppPlugin` adapts one app entry to `AppContext`. `slots.declare`
+returns a typed `AppOutlet`; `slots.register` contributes to a namespaced
+target. `effect` defers work to the content script lifecycle. Git owns
+the Diff toolbar slot and GitHub PR Status contributes a worktree link.
+Existing builder, app runtime shims and bundle format stay supported.
+
+Docs: frontend-registration.md → Frontend Context preview; Plugin Guide →
+Frontend Context preview. Audit prop contract distribution and version skew,
+exclusion and single-winner policy, recursive composition, and behavior of
+nested CSS roots before stabilization.
+
+## Typed app slots and React Context (SDK 0.6.273)
+
+`@get-bb/plugin-sdk/next/app` exports `defineSlot`, `Slot`, `AppSlots`,
+`AppOutlet` and core targets `navigation`, `settingsSection`, `homepageSection`, `tab`, `appOverlay`, `threadInfoRow`, `threadInfoSection`, `threadContextItem`, `threadRowMetadata`.
+The injected slots capability uses the same collector as the existing builder.
+`@get-bb/plugin-sdk/next/react` exports `usePluginContext`, `createContextHook`,
+`useObserve` and `useService`. No React import in the base Next entry.
+Docs: client-context.md, frontend-registration.md and Plugin Guide → Frontend
+Context preview. Audit owner resolution on reload, optional model withdrawal,
+input stability, slot aliases and cross-bundle prop compatibility.
+
+## Declared services (@get-bb/plugin-sdk/next)
+
+`defineService` groups `local` and `remote` methods. `Context.provide`
+publishes projected methods via the same RPC registrar as legacy handlers.
+Server and app `remotes` declarations mount generation-scoped clients.
+Local injection still controls activation; remote namespaces do not.
+Keep Awake and Provider Retry preserve existing method names.
+
+Docs: backend-context.md → Declared services and remote namespaces;
+Plugin Guide → Server Context preview. Audit contract skew, wire-stable
+schemas, default endpoint naming, registration rollback, caller metadata
+and cancellation when either generation is retired.
+
+## Client services and live snapshots (@get-bb/plugin-sdk/next)
+
+`stream` declares an observable RPC snapshot. `Context.invalidate` refreshes
+the member through existing plugin tags. `AppContext.observe` returns an
+`Observable<StreamSnapshot<T>>`. `defineClientService` declares a typed
+`ClientService` token; `AppContext.provide` stages a local model and
+`AppContext.service` observes its availability across app activations.
+Keep Awake shares settings state and observes CLI and host changes.
+
+Docs: client-context.md; Plugin Guide → Frontend Context preview.
+Audit input-wide refresh granularity, async validator races, cache
+compatibility across contract changes, service lifetime and nested
+subscription cleanup. No promise of lossless stream delivery.
+
+## Context diagnostics and distribution
+
+`PluginBbSdk.plugins.list()` can return a `context` snapshot per installed
+server entry: state, published keys, required keys and missing keys. No
+values, service methods, arguments or optional lookups. Older servers and
+legacy entries omit it. This is diagnostic metadata, not a liveness guarantee.
+
+Docs: distribution.md → Migrating one entry to Next; Plugin Guide → Server
+Context preview. Audit visibility and lifetime of service names, indirect
+imports, minimum SDK detection and release checks for independently shipped
+packages. Keep the legacy scaffold the default until stabilization.
 
 ## Navigation panel query (`experimental_search`)
 
@@ -699,7 +866,8 @@ panes need the focused pane's page or every pane's.
 `key`, compared the way bb compares keys for its own and plugins' keybindings.
 The caller checks modifiers. Letter, digit and punctuation keys match by
 physical position (`event.code`) when the layout types a non-Latin character
-there (or, with Alt held, anything but an ASCII letter or digit); otherwise
+there (or, with Alt held, anything but an ASCII letter or digit; on macOS,
+any key with Option held, because Option remaps the character); otherwise
 they match the typed character with Shift removed from US punctuation, so
 Latin layouts such as Dvorak and AZERTY keep their own letters. Without Alt,
 the typed character also matches, which keeps shortcuts saved under a
@@ -731,8 +899,12 @@ the active layout's characters (`navigator.keyboard.getLayoutMap()`).
 `bb.rpc.register` accepts `experimental_discoverable` and
 `experimental_description` options, and method definitions accept
 `experimental_description`. A discoverable method publishes its wire schemas
-(Standard JSON Schema) and description. Discovery does not change RPC
-authorization or dispatch.
+(Standard JSON Schema) and description. As of SDK 0.6.270, the host can
+also export synchronous Valibot schemas via @valibot/to-json-schema.
+Audit unsupported actions and version skew before stabilization. The Next
+client uses a JSON snapshot rather than a bundled validator. The lower-level
+`plugins.callRpc` output schema requires only a synchronous `parse` method.
+Discovery does not change RPC authorization or dispatch.
 `bb.sdk.plugins.experimental_discoverRpc({ pluginId?, method?, signal? })`
 lists the published methods of loaded plugins. Methods disappear on unload, so
 callers handle the race between discovery and invocation. The fake host
@@ -954,6 +1126,46 @@ servers".
 4. Decide whether a contributed server should say how its tools are approved
    (today each agent's own permission flow applies) and how long a call may
    take (Codex gets a fixed 900 seconds).
+
+## `bb.agents.experimental_registerToolSource` (`ExperimentalPluginToolSource`)
+
+Registers one source per plugin of tools that differ per thread. `list` runs
+where `configure` runs, with the same context, and returns
+`{ tools, namespaces? }`: up to 128 `{ name, description, inputSchema,
+namespace? }` and up to 128 `{ name, description }` namespaces, where a tool's
+`namespace` names one of them; `execute(name, params, ctx)` runs a call. The
+tools join the thread's dynamic tools, and bb remembers per thread which plugin
+listed which name (a bounded map in the server), so a call reaches the plugin
+that offered it. A name a registered tool or an earlier source already uses is
+left out and logged, and so is an entry that breaks a rule, `plugins` (bb
+harness's own namespace), and a namespace an earlier source (by plugin id)
+already listed, with its tools.
+
+For prompt caching, the result is the same bytes for the same listing: bb sorts
+source tools by namespace, then name, and namespaces by name; a namespace's
+description is collapsed to one line and cut at 120 characters. Namespaces
+reach only agents in the bb server, as each tool's `namespace` and as
+`dynamicToolNamespaces` on the server bridge (also the namespaces with no tool
+right now): bb harness names each namespace in its prompt and finds its tools
+on demand, so a tool that changes inside a namespace changes no prompt text.
+Every source tool carries `mcpFallback: { plugin }` on the wire, and the
+runtime leaves it out of a session that also has that plugin's MCP server
+attached ("never both"). The gateway plugin (`plugins/mcp-gateway`) is the
+first user.
+
+**Audit before stabilizing.**
+
+1. Decide whether `list` should be asynchronous, like `contributeEnv` with a
+   timeout, so a source can fetch its catalog on the thread-start path rather
+   than from a cache.
+2. A call that arrives after a server restart and before the thread's tools are
+   resolved again fails as an unknown tool, because the routes live in memory.
+   Decide whether to persist them or resolve on demand.
+3. A machine daemon older than this field ignores `mcpFallback` and gives an
+   agent both the MCP server and the tools. Decide whether that needs a
+   protocol version.
+4. Decide whether arguments should be checked against `inputSchema` before
+   `execute`, as `registerTool` does for a zod schema.
 5. Confirm plugin-id order is the right conflict policy and whether a dropped
    server should reach the thread's timeline instead of the log.
 6. Decide whether stdio servers, or servers that need OAuth through the
@@ -3773,6 +3985,9 @@ renderers before stabilization.
 Registers `{ kind, component }` to render the expanded body of the plugin's
 own extension rows (`"<pluginId>/<name>"`), of `"tool"` rows from its
 providers, or of a `requestInput` form's history (`"<pluginId>/<rendererId>"`).
+`{ kind: "tool", ownsTool, component }` renders the rows of the plugin's own
+agent tools in any provider's thread (added for MCP Apps, BB-76); the row
+carries `callId`, the same id the tool's `execute` gets as `ctx.callId`.
 The row header stays host-rendered, and a crash falls back to the declarative
 base.
 
@@ -3803,6 +4018,12 @@ Docs: `frontend-renderer-slots.md`, `backend-cli-agents.md` (form rows),
    relies on a web-only upgrade.
 6. **Form rows.** Decide whether form and extension rows need distinct `kind`
    values.
+7. **Agent tool ownership is a claim.** `ownsTool` is answered by the
+   plugin's own frontend code; bb does not check the name against the
+   tools the plugin registered, because tool-source names are per thread and
+   the app has no list of them. A wrong claim only changes which body renders
+   (the first plugin by id wins). Decide whether rows should carry their
+   owning plugin from the server before stabilizing.
 
 ## `experimental_NewThreadComposer` (`@get-bb/plugin-sdk/app`)
 
@@ -4581,7 +4802,7 @@ shortcut hook.
    `useSidebarThreadDraftIds` and `useSidebarThreadRowStatuses` keep their
    identity while nothing changes, at ten thousand threads.
 
-## `app.slots.experimental_threadInfoRow` / `app.slots.experimental_threadInfoSection` / `experimental_THREAD_INFO_ROW_GROUPS` / `experimental_THREAD_INFO_SECTION_GROUPS` / `experimental_ThreadInfo` / `experimental_InfoSection` / `experimental_DetailRow` / `experimental_InfoList` / `experimental_InfoListRow` (`@get-bb/plugin-sdk/app`)
+## `app.slots.experimental_threadInfoRow` / `app.slots.experimental_threadInfoSection` / `experimental_THREAD_INFO_ROW_GROUPS` / `experimental_THREAD_INFO_SECTION_GROUPS` / `experimental_ThreadInfo` / `experimental_ThreadInfoEnvironmentRows` / `experimental_InfoSection` / `experimental_DetailRow` / `experimental_InfoList` / `experimental_InfoListRow` (`@get-bb/plugin-sdk/app`)
 
 A registration is `{ id, group, order?, component }`. The component receives
 `{ threadId, projectId, environment }` and mounts once per visible thread's Info
@@ -4600,7 +4821,21 @@ it. It shows a skeleton while the thread loads, "No thread details available."
 for a thread that is not found or failed to load, and otherwise the same text
 only when no row and no section rendered anything (a CSS `:has` check on `dt`
 and `[data-info-section]`, so emptiness follows what rendered, never core
-fields). The four other components are the Info tab's own building blocks:
+fields). `experimental_ThreadInfoEnvironmentRows` (props
+`ExperimentalThreadInfoProps`) draws only the rows in the `environment`,
+`pullRequest` and `git` groups, for the `environment` it is given
+(props `ExperimentalThreadInfoEnvironmentRowsProps`). With
+`omitRows` (`"environment"`, `"machine"`) it leaves out those of bb's own
+rows, for a caller whose headings already say what they say.
+`ThreadInfoRows` draws it between the rows of lower and higher groups, so a
+custom group that sorts between those three sorts around the block, not inside
+it. The Info tab draws the thread's own environment with it, and the Git
+plugin's Worktrees section draws each worktree of a thread without an
+environment with it, without the Environment row, since each worktree's
+heading names it, and without the Machine row when it groups worktrees by
+machine. Open question: whether the block should be a flag on a
+group rather than three named groups. The four other components are the Info
+tab's own building blocks:
 `experimental_InfoSection` (heading, count pill, collapse),
 `experimental_DetailRow` (label/value row with an optional icon),
 `experimental_InfoList` (the "N more" list), and `experimental_InfoListRow`. Inside a section slot,

@@ -9,6 +9,123 @@ The authoritative contracts are the exported declarations in
 [`src/app-contract.ts`](src/app-contract.ts). Keep author-facing guidance in
 the built-in `bb-plugin-authoring` skill synchronized with those declarations.
 
+## Context preview
+
+The `/next` path marks the preview; its APIs use plain names without an
+`experimental_` prefix. Opt in per server entry with `definePlugin` from
+`@get-bb/plugin-sdk/next` (minimum SDK 0.6.263). Existing server factories,
+app bundles and host entries do not need to change. See the
+[authoring guide](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/backend-context.md#server-context-preview)
+for required and optional dependencies, cleanup, and test doubles.
+From SDK 0.6.264, `defineRemote` names existing RPC methods for
+`ctx.remote.connect`, `ctx.remote.discover` and app query hooks. Remote calls
+do not expose or depend on the local service registry.
+From SDK 0.6.265, `defineHostPlugin` provides worker-scoped effects on
+`bb.host`. The server can use `ctx.remote.host(contract)` with either a
+legacy or a Context host entry. The worker still receives a v1 artifact.
+From SDK 0.6.266, `defineAppPlugin` adds [plugin-owned React slots](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/frontend-registration.md#frontend-context-preview)
+and activation effects. Keep using `/app` for shared hooks and components.
+
+From SDK 0.6.273, inject `slots` and register core targets such as
+`navigation` and `settingsSection` from `@get-bb/plugin-sdk/next/app`.
+Use `defineSlot<Props>("owner:name")` for shared child outlets. Components
+can use `usePluginContext<typeof app>()` or `createContextHook<typeof app>()`
+from `@get-bb/plugin-sdk/next/react`. Use `useObserve` for a stream or
+observable and `useService` for an optional client model. See the
+[React example](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/client-context.md).
+
+From SDK 0.6.269, share one `defineService("owner:name", ...)` declaration
+between entries. A provider calls `ctx.provide(service, implementation)`;
+use `inject: { service }` for required local access or `remotes: { service }`
+for `ctx.remote.service` on a server or app. Methods marked `remote` or
+`stream` become RPC endpoints. `local` methods stay private to the server runtime.
+See [declared services](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/backend-context.md#declared-services-and-remote-namespaces).
+
+From SDK 0.6.270 the Next starter uses Valibot for RPC schemas. The
+`/next` runtime bundles no validator. Standard Schema v1 remains the
+contract, including Zod 4. For discoverable methods bb converts supported
+synchronous Valibot schemas on the server, not in the app bundle.
+
+From SDK 0.6.271, mark a remote snapshot read with `stream({ input, output })`.
+After a successful change, including a CLI write, the server calls
+`ctx.invalidate(service, "list")`. In the app, use
+`const items = ctx.observe(ctx.remote.service.list)`. Read with
+`items.getSnapshot()` and subscribe with `items.subscribe(listener)`.
+Only subscribed reads stay live. Use ordinary methods for commands.
+Share a model with `defineClientService<Model>("owner:model")`,
+`ctx.provide(token, model)` and `ctx.service(token)` in app entries.
+See [client services](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/client-context.md).
+
+**SDK 0.6.272 changes the preview source API.** Declare core dependencies
+per entry using tokens from `@get-bb/plugin-sdk/next`. The alias is the
+property on the context. Undeclared services are absent, not just hidden
+from TypeScript. Already-built entries retain their bundled helpers.
+
+| Entry  | Available tokens                                                                                               |
+| ------ | -------------------------------------------------------------------------------------------------------------- |
+| Server | `logger`, `settings`, `storage`, `cli`, `background`, `hosts`, `environments`, `projects`, `threads`, `legacy` |
+| App    | `slots`, `hosts`, `environments`, `projects`, `threads`, `legacy`                                              |
+| Host   | `paths` on the worker; `legacy` on the individual call                                                         |
+
+Use `inject: { storage, bb: legacy }` for `ctx.storage` and `ctx.bb`.
+Prefer narrower tokens. Inject `cli` to call `ctx.cli.register(defineCli(...))`.
+Service registration, lifecycle, remote namespaces and observation remain
+framework operations, not core dependencies.
+
+From SDK 0.6.274, inject `background` on the server. Register
+`ctx.background.service(name, start)` or `ctx.background.schedule(name, cron, work)`
+during setup. Each attempt or scheduled invocation gets its own `run.signal`,
+`run.effect` and abortable `run.sleep(ms)`. See [background work](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/backend-context.md#background-work).
+
+From SDK 0.6.275, inject `threads` on the server to call
+`ctx.threads.retry(threadId, options?)` and `ctx.threads.queue.list(filters?)`.
+Pass a queued row straight to `queue.send(row, mode?)` or `queue.cancel(row)`.
+See [threads and queued messages](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/backend-context.md#threads-and-queued-messages).
+Provider Retry uses these operations without injecting `legacy`.
+
+SDK 0.6.276 adds synchronous `ctx.threads.byId(id)` handles. Use
+`await thread.get()` for current state, `await thread.send("Continue")`
+for commands, and `thread.events.follow({ afterSeq, signal })` for ordered
+event history. `spawn` and `fork` return handles with an `initial` snapshot.
+See [thread handles](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/backend-context.md#thread-handles).
+
+SDK 0.6.279+: inject hosts. Use ctx.hosts.list(), ctx.hosts.byId(id).get() and ctx.hosts.onChange(listener) for machine changes and reconnects. Return the disposer from a scoped effect.
+In an app, useObserve(ctx.hosts.byId(id).observe()) reads a host from the live host list. Only ready snapshots have non-null data.
+
+SDK 0.6.280+: inject environments. Use ctx.environments.list({ limit: 20 }) and ctx.environments.byId(id).repos(). Creation requires hold: "plugin" or "user"; the caller provides no plugin ID.
+In an app, useObserve(ctx.environments.byId(id).observe()) reads the existing live detail cache. Ready data is the environment record, not the legacy hook's display labels.
+
+SDK 0.6.281+: inject projects. Use ctx.projects.list({ includePersonal: true }) and ctx.projects.byId(id) for project operations. Branches require a hostId; choose at most one hostId or environmentId for routed file reads.
+In an app, useObserve(ctx.projects.byId(id).observe()) reads project data from the project list, including the personal project.
+
+SDK 0.6.277 adds read-only app handles for the same `threads` token.
+Call `useObserve(ctx.threads.byId(id).observe())` in a mounted component
+or subscribe to the store outside React. See [observable thread handles](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/client-context.md#observable-thread-handles-sdk-06277).
+
+`bb plugin new hello` still creates a stable plugin. To try the preview,
+add `--next` or migrate one entry at a time. The SDK belongs in `dependencies` for bundled `/next` helpers. Check
+declared floors with `bb plugin doctor` and inspect required services after
+install with `bb plugin graph` or `(await bb.sdk.plugins.list()).plugins`
+(optional `context` field since SDK 0.6.267). See the
+[migration checklist](https://github.com/get-bb/bb/blob/main/plugins/bb-guide/skills/bb-plugin-authoring/references/distribution.md#migrating-one-entry-to-next).
+
+From the bb repository, run `pnpm plugin-sdk:migration-report` or
+`pnpm --silent plugin-sdk:migration-report --json` for first-party entries
+and the Plugin Guide catalog. Add `--legacy` to list Context entries that
+declare the legacy token (including aliases) or need review. It checks
+entry declarations, not property access. Dynamic injections and wrappers
+may need review; inspect re-exports manually. `bb plugin graph --legacy` lists
+live server Context entries declaring `@bb/legacy`. Older
+artifacts may have implicit access without declaring it. The report
+doesn't measure how much core functionality is implemented by services.
+For the SDK surface itself, build the portable declarations and run
+`pnpm plugin-sdk:parity --prefix bb.sdk.threads`. The [parity inventory](https://github.com/get-bb/bb/blob/main/docs/plugin-sdk-parity.md)
+distinguishes Next availability, implementation, test links and first-party
+references. Its decision check runs in the SDK test suite.
+
+Provider Retry owns the decision contract. Automations keeps a checked copy
+until that contract can be installed independently by both plugin forks.
+
 ## Composer customization
 
 Composer UI extensions register through `app.composer.customize(...)`. A
