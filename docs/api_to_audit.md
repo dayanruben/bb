@@ -18,6 +18,42 @@ For all Next APIs, the `/next` import path marks the preview. Use unprefixed
 names for exports, members, options and events. Keep audit entries until
 stabilization. Existing contracts accessed through `ctx.legacy` do not change.
 
+## Context plugins (SDK 0.6.313)
+
+`definePlugin` now covers all three preview entry lifetimes. The default
+is server; `runtime: "app"` and `"host"` select app collection and worker
+setup. Shared plugins (`runtime: "shared"`, `ctx.use`) see the explicitly
+injected command/event subset, not local methods, live state or parent
+capabilities. The returned disposer aborts the child. Audit parent
+retirement, repeated mounting and mixed-version consumers before stabilizing.
+
+`ServerInjection` and `AppInjection` enumerate product tokens. List injection
+normalizes short names and literal service keys to the existing ABI. Explicit
+maps remain for aliases. Audit alias collisions, hidden host capabilities and
+the distinction between required local services and projected RPC clients.
+
+`Events` augments private `local/name` hooks; `on`, `once`, `emit`, `parallel`,
+`serial`, `bail` and `waterfall` belong to one activation. Lifecycle and
+resource listeners now use slash names. For service signals the publisher
+declares `provides` and emits a validated event; declared server readers
+and its app use `on` or `once`. Only the explicitly projected occurrence
+crosses the wire. Review ordering, schema drift, observer errors, lifecycle
+and service namespace conflicts, and staged/retired delivery. The old app
+and server binding methods stay for compiled bundles, not preview source.
+
+Docs: backend-context.md, client-context.md, distribution.md, resources.md;
+[plugin reference](plugin-sdk-framework/authoring.md). Earlier audit
+sections describe their respective releases, not additional supported APIs.
+
+## Preview source reduction (SDK 0.6.312)
+
+Historical audit entries below describe the version introduced, not exported
+aliases. The preview now uses service state and publication refresh instead
+of stream/invalidate/whileObserved, one defineService for app models,
+ctx.on for resource and connection events, and service events instead of
+/next/realtime. Audit subscription isolation, owner lifetime, and old bundle
+support before stabilization. Docs: resources.md and client-context.md.
+
 ## Server Context preview (@get-bb/plugin-sdk/next)
 
 `definePlugin` opts one server entry into `apiVersion: "context-preview.1"`.
@@ -38,7 +74,7 @@ This does not promise compatibility across preview revisions.
 
 ## hosts resources (@get-bb/plugin-sdk/next, SDK 0.6.279)
 
-Use ctx.hosts.list(), ctx.hosts.byId(id).get() and ctx.hosts.onChange(listener) for machine changes and reconnects. Return the disposer from a scoped effect. In an app, useObserve(ctx.hosts.byId(id).observe()) reads a host from the live host list. Only ready snapshots have non-null data. Verify caller scope, ownership, cancellation and app cache release.
+Use ctx.hosts.list(), ctx.hosts.byId(id).get() and ctx.on('host.changed', listener) for machine changes and reconnects. Return the disposer from a scoped effect. In an app, useObserve(ctx.hosts.byId(id).observe()) reads a host from the live host list. Only ready snapshots have non-null data. Verify caller scope, ownership, cancellation and app cache release.
 
 ## environments resources (@get-bb/plugin-sdk/next, SDK 0.6.280)
 
@@ -47,6 +83,126 @@ Use ctx.environments.list({ limit: 20 }) and ctx.environments.byId(id).repos(). 
 ## projects resources (@get-bb/plugin-sdk/next, SDK 0.6.281)
 
 Use ctx.projects.list({ includePersonal: true }) and ctx.projects.byId(id) for project operations. Branches require a hostId; choose at most one hostId or environmentId for routed file reads. In an app, useObserve(ctx.projects.byId(id).observe()) reads project data from the project list, including the personal project. Verify caller scope, ownership, cancellation and app cache release.
+
+## Agent configuration (SDK 0.6.282)
+
+Inject agents on the server. Use ctx.agents.configure(session => ({ skills: [...] })) for per-session tools, skills and instructions, and ctx.agents.instructions(({ projectId }) => text) for dynamic instructions. Register each once; return null for no dynamic text.
+
+## Typed agent tools (SDK 0.6.283)
+
+Register ctx.agents.tool({ name, description, input, execute }) on the server. Use a Valibot object or another Standard Schema v1 validator with input JSON Schema export. The handler gets validated output and a call signal scoped to invocation and plugin lifetime.
+
+## Dynamic agent tools and MCP (SDK 0.6.284)
+
+Use ctx.agents.toolSource({ list, execute }) to list tools synchronously per session. Treat dynamic input as unknown and validate it when executing. Use ctx.agents.mcpServers(session => servers) for MCP contributions. Return null to opt out.
+
+## Provider discovery (SDK 0.6.285)
+
+Inject providers. Use ctx.providers.catalog() for registered providers or ctx.providers.list({ environmentId }) for availability. The synchronous ctx.providers.byId(id) binds models, state, usage and setEnabled. Model reads accept a host plus optional project or an environment, never both.
+
+## Provider authoring (SDK 0.6.286)
+
+Register providers in the server entry with ctx.providers.register(declaration). Choose placement and use serverBridge only for server placement. Registration follows the plugin lifetime. Use provider.contributeEnv and provider.contributeEnvHealth on ctx.providers.byId(id) for per-provider integration.
+
+## Observable app providers (SDK 0.6.287)
+
+Inject providers in an app entry. Read the directory with useObserve(ctx.providers.observe()) or observe models, state and usage via ctx.providers.byId(id). Snapshots are read-only; provider mutations and registration are server-only.
+
+## App navigation (SDK 0.6.288)
+
+Inject { navigation: navigate } with navigate from /next/app. Use ctx.navigation.toThread(id), toProject, toPluginPanel, toSettings, toPluginManagement, openUrl, threadHref or settingsHref. The navigation token remains the panel registration target.
+
+## Composer commands (SDK 0.6.289)
+
+Inject composer from /next/app. ctx.composer.open({ initialPrompt, focusPrompt: true }) opens a draft without sending a turn. Use replacePrompt only to intentionally replace an existing draft. insert(parts) and focus() return false when there is no active composer.
+
+## Workspace panes and tabs (SDK 0.6.290)
+
+Inject workspace from /next. On the server, workspace.thread(id) binds open, pane and tabs.get/update. In the app, use workspace.observe() for the split layout, and thread(id).open(), focus() or tabs.observe() for local UI.
+
+## Sidebar and native folders (SDK 0.6.291)
+
+Use sidebar and dialogs from /next/app in either entry. Server: sidebar.bootstrap(options?), sidebar.page({ cursor }), dialogs.pickFolder({ hostId, clientHostId }). App: useObserve(ctx.sidebar.observe()) for the full navigation snapshot; dialogs.pickFolder({ hostId }) resolves the local client identity and rejects unsupported or remote targets. A null path means dismissal.
+
+## Typed interaction requests (SDK 0.6.292)
+
+Share defineInteraction({ id, input, output }) from /next/app. Inject interactions from the same React-free entry on the server; request(contract, payload, { threadId, title, signal }) validates Standard Schema v1 wire data and returns a submitted value or a cancellation reason. An invalid submission rejects rather than reporting dismissal.
+
+## Question renderers and mentions (SDK 0.6.293)
+
+Register the shared contract with ctx.slots.register(question, { component: Card, invalid: Fallback }). InteractionProps<typeof question> exposes validated interaction.payload, submit(value) and cancel(). On the server, inject mentions from /next/app and call mentions.register({ id, label, search, resolve }); use call.signal and return { context, images }.
+
+## File reads (SDK 0.6.294)
+
+Inject files from /next on the server. ctx.files.onHost(hostId) binds a host without looking it up; defaultHost() explicitly requests normal SDK routing. Use read({ path, rootPath, ref }), list or listPaths. A revision needs the repository root and absolute working-tree path.
+
+## File edits and previews (SDK 0.6.295)
+
+A host-bound file handle also exposes write, mkdir, move, remove and createPreview. Use expectedSha256 to guard edits, null for create-only, and handle a conflict explicitly. Keep rootPath on root-scoped operations. Preview requests accept ttlMs and signal.
+
+## Terminal sessions (SDK 0.6.296)
+
+Inject terminals from /next on the server. list({ scope }) and create({ scope, cols, rows, start }) use thread, environment or host_path scopes. Creation returns a handle with initial metadata. byId(id) binds without reading. Use get, rename(title), resize, input({ dataBase64 }), output({ sinceSeq }), restart and close({ mode: 'if-clean' }). Restart creates a replacement shell rather than replaying the original command. Bind the new session with ctx.terminals.byId((await handle.restart()).id); the old handle keeps its original id.
+
+## Terminal observation (SDK 0.6.297)
+
+Inject terminals from /next in an app. useObserve(ctx.terminals.byId(id).observe()) reads session metadata, not the PTY stream. Use output({ sinceSeq, limitChunks }) explicitly for bounded replay. App handles cannot send input, resize, restart or close a session.
+
+## File openers and terminal navigation (SDK 0.6.298)
+
+Register fileOpener from /next/app with ctx.slots.register(fileOpener, { id, title, extensions, filenames, component }). The component receives path, source with optional hostId, lineRange and Original. Inject navigate to openFilePreview, openFileExternally or openTerminal({ terminalId }) in the owning surface.
+
+## System reads (SDK 0.6.299)
+
+Inject system from /next on the server. Read config(), version({ force: true }) or attention() with an optional signal. The primaryHostId in config may be null. Select the host explicitly before using files.onHost(id).
+
+## Observable system configuration (SDK 0.6.300)
+
+Inject system and hosts from /next in an app. useObserve(ctx.system.observe()) reads the current config; useObserve(ctx.hosts.observe()) reads the host directory. Both use the existing app cache and release subscriptions on teardown.
+
+## Shared UI preferences (SDK 0.6.301)
+
+Inject preferences from /next. On the server, list() returns saved UI preferences. Use set({ key, value, expectedRevision }) for a guarded write; reset({ key }) resets unconditionally. In an app, useObserve(ctx.preferences.observe()) reads the shared saved snapshot.
+
+## System settings commands (SDK 0.6.302)
+
+On the server inject systemSettings from /next/system separately from system reads. Use updateGeneral with a complete settings object, replaceKeyboard with the full override list, updateExperiments with a patch, or reload() to reload configuration. These commands change bb, not plugin-owned settings.
+
+## Platform operations (SDK 0.6.303)
+
+Inject platform from /next/system on the server for explicit administrative operations. updates has status, apply, acknowledge, schedule, cancel and setAuto. cli has status, install, remove, skillsStatus and installSkills. mobile has downloads and releases. quitStatus() only reads desktop state.
+
+## AI services and machine configuration (SDK 0.6.304)
+
+Server-only tokens from /next/system: aiServices has list, select, test and transcribe({ file, signal }); machineEnvironment has list, set, remove and replace. They are separate from system reads and platform operations. Machine environment values remain redacted on reads.
+
+## Resource change listeners (SDK 0.6.305)
+
+Use onChange(listener, options?) on injected server threads, projects, environments, hosts and system. Filter with threadId, projectId, environmentId or hostId on the respective resource. system.onConfigChange listens only for configuration changes. Pass a signal for a shorter lifetime or call the returned stop function.
+
+## Connection lifecycle (SDK 0.6.306)
+
+Inject realtime from /next/realtime on the server for onConnection(listener, { signal }). Inspect state and reconnected separately. For host invalidation, hosts.onChange already includes a reconnected event; do not install a second connection listener.
+
+## Observed stream producers (SDK 0.6.307)
+
+After ctx.provide(service, methods), register ctx.whileObserved(service, method, ({ input, signal }) => cleanup). The first watcher starts the producer and the last one aborts its signal. For a keyed stream, use { key, signal } instead. Registration does not start work.
+
+## Input-scoped stream invalidation (SDK 0.6.308)
+
+ctx.invalidate(service, method, input) refreshes a single wire input, or intersecting keys for a keyed stream. Omit input to refresh the whole method. Use stream({ keyed: true, input, output }) for keys-array reads returning a record.
+
+## Plugin-owned transient events (SDK 0.6.309)
+
+Import defineChannel and realtime from /next/realtime. Share a channel declared with defineChannel(name, schema). Inject realtime explicitly: await ctx.realtime.publish(channel, value) on the server; ctx.realtime.on(channel, listener) in the app returns a stop function. Use streams for durable state.
+
+## Service events and change listeners (SDK 0.6.310)
+
+Use ctx.on with thread.changed, project.changed, environment.changed, host.changed, system.changed, system.configChanged with the corresponding injected capability. Connection lifecycle uses connection.changed without product injection from SDK 0.6.312. Declare service events with defineService(key, methods, { events }). The owner calls await ctx.emit(service, name, payload); its app calls ctx.remote.alias.$on(name, handler).
+
+## Observable service state (SDK 0.6.311)
+
+Declare state({ input, output }) next to remote methods. Implement a null-input member with observable(initial), or supply { read, watch } for externally owned data. The app calls useObserve(ctx.remote.alias.member(input)); no request starts during render. Use defineService<Model>(key) for app-local models.
 
 ## Observable app threads (@get-bb/plugin-sdk/next, SDK 0.6.277)
 

@@ -222,6 +222,9 @@ import {
   experimental_THREAD_INFO_SECTION_GROUPS,
 } from "../thread-info-groups.js";
 import {
+  appActions,
+  scopeAppActions,
+  appRealtime,
   createClientRegistry,
   collectPluginAppRegistrations,
   type CollectedPluginCommandRegistration,
@@ -400,6 +403,10 @@ interface TestComposerStore {
 }
 
 const appContexts = new WeakMap<object, object>();
+const signalSinks = new WeakMap<
+  object,
+  (channel: string, payload: unknown) => void
+>();
 interface SlotEnv {
   appContext: object | undefined;
   rpcQueryHost: RpcQueryHost;
@@ -2585,8 +2592,17 @@ export type PluginAppSource =
   | (() => Promise<PluginAppDefinition | PluginAppModule>);
 
 export interface LoadPluginAppOptions {
+  workspace?: import("../internal/app-actions.js").WorkspaceSources;
+  sidebar?: import("../sidebar.js").AppSidebar;
+  dialogs?: import("../sidebar.js").AppDialogs;
+  navigate?: BbNavigate;
+  composer?: PluginComposerApi;
   /** Injected host snapshots for app tests. */
+  terminals?: import("../terminals.js").AppTerminals;
+  preferences?: import("../preferences.js").AppPreferences;
+  system?: import("../system.js").AppSystem;
   hosts?: import("../resources.js").AppHosts;
+  providers?: import("../providers.js").AppProviders;
   projects?: import("../resources.js").AppProjects;
   environments?: import("../resources.js").AppEnvironments;
   /** Thread service double for an entry injecting threads. Omitted IDs report notFound. */
@@ -2639,9 +2655,16 @@ export async function loadPluginApp(
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
+  const appId = options.pluginId ?? "test-plugin";
+  const lifetime = remote?.signal ?? new AbortController().signal;
+  const listeners = new Set<import("../internal/channels.js").ReceiveSignal>();
+  const send = (channel: string, payload: unknown) => {
+    for (const receive of listeners)
+      receive({ pluginId: appId, channel, payload });
+  };
   const clients = createClientRegistry().stage(
-    options.pluginId ?? "test-plugin",
-    remote?.signal ?? new AbortController().signal,
+    appId,
+    lifetime,
     async (read, signal, publish) => {
       if (!remote) throw new Error("Missing test remote");
       await watchRpcStream(
@@ -2670,10 +2693,30 @@ export async function loadPluginApp(
       },
     },
     {
+      "@bb/realtime": appRealtime(appId, lifetime, (receive) => {
+        listeners.add(receive);
+        return () => listeners.delete(receive);
+      }),
+      ...appActions(
+        lifetime,
+        () => {
+          if (!options.navigate) throw new Error("Missing test navigation");
+          return { navigate: options.navigate, composer: options.composer };
+        },
+        options.workspace,
+      ),
+      ...(options.sidebar ? { "@bb/sidebar": options.sidebar } : {}),
+      ...(options.dialogs ? { "@bb/dialogs": options.dialogs } : {}),
       ...(options.environments
         ? { "@bb/environments": options.environments }
         : {}),
+      ...(options.providers ? { "@bb/providers": options.providers } : {}),
       ...(options.projects ? { "@bb/projects": options.projects } : {}),
+      ...(options.terminals ? { "@bb/terminals": options.terminals } : {}),
+      ...(options.preferences
+        ? { "@bb/preferences": options.preferences }
+        : {}),
+      ...(options.system ? { "@bb/system": options.system } : {}),
       ...(options.hosts ? { "@bb/hosts": options.hosts } : {}),
     },
   );
@@ -2696,8 +2739,10 @@ export async function loadPluginApp(
     );
     if (appContext)
       for (const items of Object.values(collected))
-        for (const registration of items)
+        for (const registration of items) {
           appContexts.set(registration, appContext);
+          signalSinks.set(registration, send);
+        }
     clients.commit();
   } finally {
     loadingWithServers = false;
@@ -4035,7 +4080,10 @@ export function renderSlot<
     call: (_pluginId, method, input) => callRpc(method, input),
   };
   const env: SlotEnv = {
-    appContext: appContexts.get(registration) ?? options.appContext,
+    appContext: scopeAppActions(
+      appContexts.get(registration) ?? options.appContext,
+      () => ({ navigate, composer: composerHandle }),
+    ),
     rpcQueryHost,
     rpcClient,
     rpcCalls,
@@ -4156,6 +4204,7 @@ export function renderSlot<
         : strictJsonRoundTrip(payload, `realtime "${channel}" payload`);
     const listeners = realtimeHandlers.get(channel);
     await act(async () => {
+      signalSinks.get(registration)?.(channel, normalized);
       for (const listener of [...(listeners ?? [])]) {
         listener(normalized);
       }

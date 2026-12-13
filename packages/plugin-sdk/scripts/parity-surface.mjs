@@ -6,12 +6,10 @@ import { readPublicEntries } from "./api-index.mjs";
 const hidden = /^(internal_DO_NOT_USE_|InternalDoNotUse|__@)/u;
 const packageName = "@get-bb/plugin-sdk";
 const probe = `
-import type {Context, AppContext, HostContext, HostCall, definePlugin, defineAppPlugin, paths} from "@get-bb/plugin-sdk/next";
-type Injection = NonNullable<Parameters<typeof definePlugin>[0]["inject"]>[string];
-type AppInjection = NonNullable<Parameters<typeof defineAppPlugin>[0]["inject"]>[string];
+import type {Context, AppContext, HostContext, HostCall, ServerInjection, AppInjection, paths} from "@get-bb/plugin-sdk/next";
 type Core<I> = {[K in Exclude<Extract<I, \`@bb/\${string}\`>, "@bb/legacy"> as K extends \`@bb/\${infer T}\` ? T : never]: K};
-type Server = Context<Core<Injection>>;
-type App = AppContext<{}, Core<AppInjection>>;
+type Server = Context<Core<ServerInjection>>;
+type App = AppContext<Core<AppInjection>>;
 type Worker = HostContext<{paths:typeof paths}>;
 type Call = HostCall;
 `;
@@ -20,6 +18,7 @@ function pluginFiles(root) {
   const plugins = path.join(root, "plugins");
   const entries = [];
   for (const dir of readdirSync(plugins, { withFileTypes: true })) {
+    if (dir.name.startsWith(".bundled-stage-")) continue;
     const manifest = path.join(plugins, dir.name, "package.json");
     if (!dir.isDirectory() || !existsSync(manifest)) continue;
     const { bb } = JSON.parse(readFileSync(manifest, "utf8"));
@@ -125,7 +124,13 @@ export function inspectSdk(sdk, { adoption = false } = {}) {
       ambiguousConsumers: new Set(),
     };
     surface.set(key, row);
-    if (adoption && receiver && name.includes(".byId().")) {
+    if (
+      adoption &&
+      receiver &&
+      (name.includes(".byId().") ||
+        name.includes(".workspace.thread().") ||
+        name.includes(".files.onHost()."))
+    ) {
       const types = handleTypes.get(row) ?? new Set();
       types.add(receiver);
       handleTypes.set(row, types);
@@ -187,7 +192,7 @@ export function inspectSdk(sdk, { adoption = false } = {}) {
       if (callable) record("method", name, child, preview, type);
       if (
         preview &&
-        /^(ctx|appCtx)\.(threads|hosts|environments|projects)\.byId$/u.test(
+        /^(ctx|appCtx)\.((threads|hosts|environments|projects|providers|terminals)\.byId|workspace\.thread|files\.onHost)$/u.test(
           name,
         )
       ) {

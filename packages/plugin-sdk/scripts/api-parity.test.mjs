@@ -25,6 +25,158 @@ it("requires a migration decision for every public SDK key and verifies mapped t
   expect(preview.some((row) => /^(ctx|appCtx)\.legacy\./u.test(row.name))).toBe(
     false,
   );
+  for (const path of [
+    "ctx.on",
+    "ctx.emit",
+    "./next#Published.refresh",
+    "./next#state",
+    "./next#observable",
+    "ctx.workspace.thread().open",
+    "ctx.workspace.thread().pane",
+    "ctx.workspace.thread().tabs.get",
+    "ctx.workspace.thread().tabs.update",
+    "appCtx.workspace.thread().tabs.observe",
+    "appCtx.workspace.thread().focus",
+    "appCtx.sidebar.observe",
+    "appCtx.dialogs.pickFolder",
+    "appCtx.composer.open",
+    "appCtx.navigate.toThread",
+    "ctx.interactions.request",
+    "ctx.mentions.register",
+  ])
+    expect(declared.has(path), path).toBe(true);
+  expect(declared.has("appCtx.workspace.thread().tabs.update")).toBe(false);
+
+  for (const path of [
+    "appCtx.observe",
+    "./next#stream",
+    "./next#defineClientService",
+    "./next/realtime#defineChannel",
+    "ctx.realtime.onConnection",
+    "ctx.realtime.publish",
+    "appCtx.realtime.on",
+    "ctx.threads.onChange",
+    "ctx.projects.onChange",
+    "ctx.environments.onChange",
+    "ctx.hosts.onChange",
+    "ctx.system.onChange",
+    "ctx.system.onConfigChange",
+    "ctx.whileObserved",
+    "ctx.invalidate",
+  ])
+    expect(declared.has(path), path).toBe(false);
+  for (const [name, target, availability, implementation] of [
+    ["sdk.subscribe", "on", "available", "shared"],
+    ["realtime.publish", "emit", "available", "adapter"],
+    ["rpc.experimental_whileWatched", "provide", "available", "adapter"],
+    ["rpc.register", "provide", "partial", "shared"],
+    [
+      "rpc.experimental_invalidate",
+      "./next#Published.refresh",
+      "partial",
+      "adapter",
+    ],
+    ["sdk.plugins.callRpc", "remote.connect", "partial", "adapter"],
+    [
+      "sdk.plugins.experimental_discoverRpc",
+      "remote.discover",
+      "partial",
+      "adapter",
+    ],
+  ])
+    expect(
+      rows.find((row) => row.key === "method bb." + name),
+      name,
+    ).toMatchObject({
+      target: target.startsWith(".") ? target : "ctx." + target,
+      availability,
+      implementation,
+      targetDeclared: true,
+    });
+  expect(
+    rows.find((row) => row.key === "method bb.rpc.experimental_invalidateAll"),
+  ).toMatchObject({ availability: "not-applicable", disposition: "omit" });
+  expect(declared.has("appCtx.realtime.publish")).toBe(false);
+  const systemMethods = rows.filter(
+    (row) => row.kind === "method" && row.name.startsWith("bb.sdk.system."),
+  );
+  expect(systemMethods).toHaveLength(36);
+  const published = systemMethods.filter(
+    (row) => row.name !== "bb.sdk.system.experimental_recordTelemetryEvent",
+  );
+  expect(new Set(published.map((row) => row.target)).size).toBe(35);
+  for (const row of published) {
+    expect(row.availability, row.key).toBe("available");
+    expect(row.implementation, row.key).toBe("shared");
+    expect(row.targetDeclared, row.key).toBe(true);
+  }
+  expect(
+    systemMethods.find((row) =>
+      row.name.endsWith(".experimental_recordTelemetryEvent"),
+    ),
+  ).toMatchObject({ availability: "not-applicable", disposition: "omit" });
+  for (const [old, target] of Object.entries({
+    config: "system.config",
+    "uiPreferences.set": "preferences.set",
+    updateKeyboardSettings: "systemSettings.replaceKeyboard",
+    applyAppUpdate: "platform.updates.apply",
+    experimental_installCliCommand: "platform.cli.install",
+    transcribeVoice: "aiServices.transcribe",
+    machineEnvironment: "machineEnvironment.list",
+  }))
+    expect(
+      systemMethods.find((row) => row.name === "bb.sdk.system." + old)?.target,
+    ).toBe("ctx." + target);
+  for (const key of ["system", "preferences", "hosts"])
+    expect(declared.has("appCtx." + key + ".observe")).toBe(true);
+  for (const name of declared) {
+    expect(name).not.toMatch(
+      /^appCtx\.(systemSettings|platform|machineEnvironment|aiServices)(\.|$)/u,
+    );
+    expect(name).not.toMatch(/^appCtx\.preferences\.(set|reset)$/u);
+    expect(name).not.toMatch(
+      /^(ctx|appCtx)\.system\.(update|reload|apply|install|replace|set)/u,
+    );
+  }
+  const execution = rows.filter(
+    (row) =>
+      row.kind === "method" &&
+      /^(bb\.sdk\.(files|terminals)\.|app\.slots\.fileOpener$)/u.test(row.name),
+  );
+  expect(execution).toHaveLength(18);
+  expect(new Set(execution.map((row) => row.target)).size).toBe(18);
+  for (const row of execution) {
+    expect(row.availability, row.key).toBe("available");
+    expect(row.targetDeclared, row.key).toBe(true);
+    expect(row.implementation, row.key).toBe(
+      row.name === "app.slots.fileOpener" ? "adapter" : "shared",
+    );
+  }
+  for (const method of ["observe", "output"])
+    expect(declared.has("appCtx.terminals.byId()." + method), method).toBe(
+      true,
+    );
+  for (const method of ["input", "rename", "resize", "restart", "close"])
+    expect(declared.has("appCtx.terminals.byId()." + method), method).toBe(
+      false,
+    );
+  expect(declared.has("appCtx.terminals.create")).toBe(false);
+  expect(declared.has("ctx.files.defaultHost")).toBe(true);
+  const ui = rows.filter(
+    (row) =>
+      row.kind === "method" &&
+      /^(bb\.ui\.|app\.slots\.pendingInteraction$|bb\.sdk\.(threads\.(open|paneAction|sidebarPage|tabs\.(get|update))|projects\.sidebarBootstrap|hosts\.pickFolder)$)/u.test(
+        row.name,
+      ),
+  );
+  expect(ui).toHaveLength(10);
+  for (const row of ui) {
+    expect(row.availability, row.key).toBe("available");
+    expect(row.targetDeclared, row.key).toBe(true);
+    expect(row.implementation, row.key).toBe(
+      row.name.startsWith("bb.sdk.") ? "shared" : "adapter",
+    );
+  }
   if (declared.has("./next#Thread")) {
     expect(declared.has("ctx.threads.byId().events.follow")).toBe(true);
     for (const row of rows) {
@@ -36,9 +188,9 @@ it("requires a migration decision for every public SDK key and verifies mapped t
     }
   }
   for (const [area, count] of Object.entries({
-    hosts: 23,
+    hosts: 24,
     environments: 11,
-    projects: 28,
+    projects: 29,
   })) {
     const prefix = "ctx." + area + ".";
     expect(declared.has("appCtx." + area + ".byId().observe"), area).toBe(true);
@@ -51,11 +203,48 @@ it("requires a migration decision for every public SDK key and verifies mapped t
     expect(available, area).toHaveLength(count);
     expect(new Set(available.map((row) => row.target)).size, area).toBe(count);
     for (const row of available) {
-      expect(row.target?.startsWith(prefix), row.key).toBe(true);
+      const uiTarget =
+        row.name === "bb.sdk.projects.sidebarBootstrap"
+          ? "ctx.sidebar.bootstrap"
+          : row.name === "bb.sdk.hosts.pickFolder"
+            ? "ctx.dialogs.pickFolder"
+            : undefined;
+      if (uiTarget) expect(row.target, row.key).toBe(uiTarget);
+      else expect(row.target?.startsWith(prefix), row.key).toBe(true);
       expect(row.targetDeclared, row.key).toBe(true);
       expect(row.implementation, row.key).toBe("shared");
     }
   }
+  const methods = rows.filter(
+    (row) =>
+      row.kind === "method" &&
+      /^bb\.(agents\.|providers\.|sdk\.(providers\.|system\.(executionOptions|providerStates|usageLimits)$))/u.test(
+        row.name,
+      ),
+  );
+  expect(methods).toHaveLength(15);
+  for (const row of methods) {
+    expect(row.targetDeclared, row.key).toBe(true);
+    expect(row.availability, row.key).toBe("available");
+    expect(row.implementation, row.key).toBe(
+      row.name.startsWith("bb.sdk.") ? "shared" : "adapter",
+    );
+    expect(
+      row.target?.startsWith(
+        row.name.startsWith("bb.agents.") ? "ctx.agents." : "ctx.providers.",
+      ),
+      row.key,
+    ).toBe(true);
+  }
+  expect(
+    rows.filter((row) => row.target === "ctx.providers.models"),
+  ).toHaveLength(2);
+  expect(
+    rows.filter((row) => row.target === "appCtx.providers.observe"),
+  ).toHaveLength(3);
+  for (const name of ["models", "usage", "state"])
+    expect(declared.has("appCtx.providers.byId()." + name), name).toBe(true);
+  expect(declared.has("appCtx.providers.byId().setEnabled")).toBe(false);
   if (declared.has("./next#AppThread"))
     expect(declared.has("appCtx.threads.byId().observe")).toBe(true);
 }, 30000);
@@ -102,16 +291,24 @@ it("detects new nested methods, exported handles and subpaths, and attributes ty
     write(
       "packages/sdk/next.d.ts",
       `
-    export function definePlugin(options:{inject?:Record<string,"@bb/jobs"|"@bb/legacy"|"@bb/threads">}):void;
+    export type ServerInjection="@bb/jobs"|"@bb/legacy"|"@bb/threads";
     import type {Jobs} from "@get-bb/plugin-sdk";
     export type Context<I> = { signal:AbortSignal } & {[K in keyof I]: I[K] extends "@bb/jobs" ? Jobs : I[K] extends "@bb/threads" ? {byId(id:string):{events:{follow():void}};get():{ignore():void}} : {hidden():void}};
-    export function defineAppPlugin(options:{inject?:Record<string,"@bb/threads"|"@bb/legacy"|"@bb/hosts"|"@bb/projects">}):void;
+    export type AppInjection="@bb/threads"|"@bb/legacy"|"@bb/hosts"|"@bb/projects";
     interface Resource<T> { observe():T }
-    export type AppContext<R,I> = {[K in keyof I]: I[K] extends "@bb/threads" ? {byId(id:string):{observe():void}} : I[K] extends "@bb/hosts"|"@bb/projects" ? {byId(id:string):Resource<I[K]>} : {hidden():void}};
+    export type AppContext<I> = {[K in keyof I]: I[K] extends "@bb/threads" ? {byId(id:string):{observe():void}} : I[K] extends "@bb/hosts"|"@bb/projects" ? {byId(id:string):Resource<I[K]>} : {hidden():void}};
     export type HostContext<I> = {};
     export type HostCall = {};
     export const slots: "@bb/slots", paths: "@bb/paths";
   `,
+    );
+    write(
+      "plugins/.bundled-stage-reader/package.json",
+      JSON.stringify({ bb: { server: "index.ts" } }),
+    );
+    write(
+      "plugins/.bundled-stage-reader/index.ts",
+      'import type {BbPluginApi} from "@get-bb/plugin-sdk";export function run(bb:BbPluginApi){bb.jobs.start()}',
     );
     for (const plugin of ["reader", "unrelated", "preview"])
       write(
@@ -132,7 +329,7 @@ it("detects new nested methods, exported handles and subpaths, and attributes ty
       export function run(ctx:Context<{alias:"@bb/jobs",work:"@bb/threads"}>){
         ctx.alias.start();const jobs=ctx.alias;jobs.start();ctx.work.byId("t").events.follow()
       }
-      export function read(ctx:AppContext<{}, {work:"@bb/threads", machines:"@bb/hosts"}>){
+      export function read(ctx:AppContext<{work:"@bb/threads", machines:"@bb/hosts"}>){
         ctx.work.byId("t").observe()
         const machine=ctx.machines.byId("h"); machine.observe()
       }`,

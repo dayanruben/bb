@@ -945,14 +945,6 @@ describe("automation data access", () => {
               },
             },
           },
-          plugins: {
-            experimental_discoverRpc: async () => {
-              throw new Error("not expected");
-            },
-            callRpc: async () => {
-              throw new Error("not expected");
-            },
-          },
         },
         server: {
           loopbackBaseUrl: "http://127.0.0.1:38886",
@@ -968,6 +960,9 @@ describe("automation data access", () => {
       };
 
       await sweepDueAutomations(bb, db, {
+        fallback: async () => {
+          throw new Error("not expected");
+        },
         threads: unusedThreads,
         pluginDataDir: "/tmp",
         serverHostId: "host_server",
@@ -1787,6 +1782,9 @@ describe("automation CLI --script-file", () => {
     };
     let cli: PluginCliRegistration | undefined;
     registerAutomationCli({
+      readScript: sdk.files.read,
+      providers: sdk.providers,
+      system: sdk.system,
       bb: {
         sdk: sdk as never,
         cli: {
@@ -3066,6 +3064,11 @@ describe("automation CLI agent provider and model defaults", () => {
     });
     let cli: PluginCliRegistration | undefined;
     registerAutomationCli({
+      readScript: async () => {
+        throw new Error("Unexpected script read");
+      },
+      providers: sdk.providers,
+      system: sdk.system,
       bb: {
         sdk: sdk as never,
         cli: {

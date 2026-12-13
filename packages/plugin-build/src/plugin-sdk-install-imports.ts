@@ -67,7 +67,12 @@ export async function findPluginSdkInstallImports(
           reported.set(specifier, item);
           found.push(item);
         }
-        if (sdkSpecifier === "@get-bb/plugin-sdk/next") {
+        if (
+          sdkSpecifier === "@get-bb/plugin-sdk/next" ||
+          sdkSpecifier === "@get-bb/plugin-sdk/next/app" ||
+          sdkSpecifier === "@get-bb/plugin-sdk/next/realtime" ||
+          sdkSpecifier === "@get-bb/plugin-sdk/next/system"
+        ) {
           item.nextHelpers = [
             ...new Set([...(item.nextHelpers ?? []), ...names]),
           ].sort();

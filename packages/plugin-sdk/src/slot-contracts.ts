@@ -1,9 +1,30 @@
 import type { ComponentType, ReactNode } from "react";
 import type {
+  PluginFileOpenerProps,
   PluginAppBuilder,
   ExperimentalThreadRowMetadataRegistration,
 } from "@get-bb/plugin-sdk";
 
+export const sidebar = "@bb/sidebar";
+export const dialogs = "@bb/dialogs";
+export {
+  defineInteraction,
+  type Interaction,
+  type Interactions,
+  type InteractionOptions,
+  type InteractionResult,
+} from "./interactions.js";
+export const interactions = "@bb/interactions";
+export type {
+  Mentions,
+  MentionProvider,
+  MentionSearch,
+  MentionContext,
+} from "./mentions.js";
+export const mentions = "@bb/mentions";
+export const composer = "@bb/composer";
+export const navigate = "@bb/navigate";
+export const fileOpener = "@bb/fileOpener";
 export const navigation = "@bb/navigation";
 export const settingsSection = "@bb/settingsSection";
 export const homepageSection = "@bb/homepageSection";
@@ -21,7 +42,16 @@ type Plain<T> = T extends object
   : never;
 
 type Native = PluginAppBuilder["slots"];
+export type FileOpenerSource = Plain<PluginFileOpenerProps["source"]>;
+export type FileOpenerProps = Omit<Plain<PluginFileOpenerProps>, "source"> & {
+  source: FileOpenerSource;
+};
+export type FileOpenerRegistration = Omit<
+  Plain<Parameters<Native["fileOpener"]>[0]>,
+  "component"
+> & { component: ComponentType<FileOpenerProps> };
 interface Builtins {
+  [fileOpener]: FileOpenerRegistration;
   [navigation]: Plain<Parameters<Native["navPanel"]>[0]>;
   [settingsSection]: Plain<Parameters<Native["settingsSection"]>[0]>;
   [homepageSection]: Plain<Parameters<Native["homepageSection"]>[0]>;
@@ -62,7 +92,29 @@ type Contribution<Props extends object> = {
   component: ComponentType<Props>;
 };
 
+import type { Interaction } from "./interactions.js";
+import type {
+  PluginPendingInteractionProps,
+  StandardSchemaV1InferInput,
+  StandardSchemaV1InferOutput,
+} from "@get-bb/plugin-sdk";
+export type InteractionProps<D extends Interaction> = Pick<
+  PluginPendingInteractionProps,
+  "cancel"
+> & {
+  interaction: Omit<PluginPendingInteractionProps["interaction"], "payload"> & {
+    payload: StandardSchemaV1InferOutput<D["input"]>;
+  };
+  submit(value: StandardSchemaV1InferInput<D["output"]>): Promise<void>;
+};
 export interface AppSlots {
+  register<D extends Interaction>(
+    target: D,
+    registration: {
+      component: ComponentType<InteractionProps<NoInfer<D>>>;
+      invalid?: ComponentType<Pick<PluginPendingInteractionProps, "cancel">>;
+    },
+  ): void;
   declare<Props extends object>(
     name: string | Slot<Props>,
     options?: { mode: "single" | "list" },

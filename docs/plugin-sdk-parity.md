@@ -1,5 +1,6 @@
 # Plugin SDK parity inventory
 
+The current authoring model is [Context plugins](plugin-sdk-framework/authoring.md).
 Use this report when changing the existing SDK or planning a Context service.
 A decision for every API is the goal. A duplicate of every method on `/next`
 is not. This is repository tooling, not a change to the default plugin starter.
@@ -88,22 +89,100 @@ A new nested method, handle method, or public export has no implicit default.
    stale keys, missing targets for credited mappings, invalid evidence paths
    and unclassified APIs fail the test.
 
+## Workspace and interactions
+
+At SDK 0.6.293 the inventory accounts for all 391 runtime paths: 194 available,
+4 partial, 42 planned, 149 unmapped and 2 not applicable. The ten new mappings
+below are seven shared calls and three adapters. They do not change the denominator.
+
+| Existing paths                                                         | Next destination                                                       | Implementation                                                                                                |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `threads.open`, `paneAction`, `tabs.get`, `tabs.update`                | `ctx.workspace.thread(id)` → `open`, `pane`, `tabs.get`, `tabs.update` | Shared caller SDK. The server sends presentation commands; it does not inspect a particular browser's layout. |
+| `threads.sidebarPage`, `projects.sidebarBootstrap`, `hosts.pickFolder` | `ctx.sidebar.page`, `ctx.sidebar.bootstrap`, `ctx.dialogs.pickFolder`  | Shared caller SDK. Server picker requests need both host IDs.                                                 |
+| `bb.ui.requestInput`, `registerMentionProvider`                        | `ctx.interactions.request`, `ctx.mentions.register`                    | Adapters to the existing UI registrar. Ask User Question and Plugin Guide exercise them.                      |
+| `app.slots.pendingInteraction`                                         | `ctx.slots.register(question, { component: Card })`                    | Adapter to the native renderer. Ask User Question shares one contract across the two entries.                 |
+
+Inject `workspace` and `slots` from `/next`. UI-specific tokens and
+`defineInteraction` live in the React-free `/next/app` entry, including
+those used on the server. The app observes local state, not a server mirror:
+
+```ts
+const layout = useObserve(ctx.workspace.observe());
+const thread = ctx.workspace.thread(threadId);
+const tabs = useObserve(thread.tabs.observe());
+const navigation = useObserve(ctx.sidebar.observe());
+```
+
+`thread.focus()` uses split placement: focus an existing pane or open
+the thread. The server's split option takes a direction, not a boolean.
+The app supplies the picker client identity from the local daemon.
+The tab observer shares the core revision check and detail subscription.
+See `apps/app/src/lib/app-resources.test.ts` for stale fetches and teardown.
+
+The entry scan finds 12/54 server, 7/49 app and 1/15 host entries using
+Context. GitHub opens linked threads with a local workspace handle. GitHub,
+Skills and Automations navigate panels. Skills and Automations open drafts
+without sending them. Automations still needs legacy for composer customization.
+There are no bundled callers yet for the seven server workspace and sidebar
+methods, local tab or sidebar observations, or active composer insertion.
+The hook mappings are **partial**: file and terminal navigation and richer
+composer editing still require the existing API. Slot registration references
+alone do not identify the target; inspect the actual renderer registration.
+
+## Agents and providers
+
+All 15 server paths in this group are available without `legacy`. They map
+to 14 distinct Next methods: `bb.sdk.system.executionOptions` and
+`bb.sdk.providers.models` already shared the same underlying request.
+The report also maps eight duplicate authoring members and three public
+views of the app directory hook. These **do not** add runtime paths.
+
+| Source                               | Next                                                                               | Implementation and adoption                                                                                                                                  |
+| ------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bb.agents` (5)                      | `ctx.agents.configure`, `instructions`, `tool`, `toolSource`, `mcpServers`         | Adapters on the owner registrar. BB Guide configures sessions, Ask User Question registers a validated tool, MCP Gateway supplies dynamic tools and servers. |
+| `bb.providers` (3)                   | `ctx.providers.register`, `byId(id).contributeEnv`, `byId(id).contributeEnvHealth` | Adapters on the existing provider registrar. Pi declares a provider, Account Pool supplies environment and health.                                           |
+| `bb.sdk.providers` (4)               | `ctx.providers.catalog`, `list`, `models`, `byId(id).setEnabled`                   | Shared caller SDK. Provider Usage reads the catalog, Automations and Workflows read availability, Workflows reads models.                                    |
+| `bb.sdk.system` (3)                  | `ctx.providers.models`, `states`, `usage`                                          | Shared caller SDK. Health and usage also have ID-bound reads.                                                                                                |
+| `experimental_useProviders` (1 hook) | `appCtx.providers.observe()`                                                       | Shared directory query and selector. Skills reads the roster with `useObserve`.                                                                              |
+
+The catalog includes disabled entries; `list` is routed availability.
+Use `byId(id).models(route)` for one provider. The app has read-only
+`models(route).observe()`, `state(route).observe()` and
+`usage({ hostId }).observe()` on that handle. Usage observes a cached
+read, not a metering stream. Server controls have no app counterpart.
+
+A mapped path is not proof of migration. At M6.8, eight first-party
+plugins reference 11 of the 14 server targets. The inventory finds no
+first-party Next calls to `setEnabled`, `states` or `usage` yet. Account Pool needs
+the stable state reader during disable inspection **after** its Context
+has been cancelled. MCP Gateway and Workflows still register other tools
+through the stable API. Provider icons and interaction cards belong to
+the UI work, not this group. Thread execution stays on `ctx.threads`.
+
+Server compatibility tests compare all three model request paths in
+`apps/server/test/services/plugins/plugin-sdk.test.ts`. The built Pi
+entry is checked alongside three stable provider factories in
+`packages/plugin-build/src/builtin-server-artifacts.test.ts`.
+`apps/app/src/lib/app-resources.test.ts` exercises route separation,
+subscription sharing, missing health records and cancellation. The
+entry report recognizes a local factory that directly returns the
+definition; more complex wrappers still need manual review.
+
 ## Hosts, environments and projects
 
-Of 66 existing SDK methods, 62 are available without `legacy` on the server.
-All 62 use the same caller-scoped SDK as the existing API. A synchronous
+Of 66 existing SDK methods, 64 are available without `legacy` on the server.
+All 64 use the same caller-scoped SDK as the existing API. A synchronous
 `byId(id)` binds that ID without reading the resource. Related IDs remain
 explicit. Machine management (`ctx.hosts`) is separate from invoking a
 plugin on a daemon (`ctx.remote.host`).
 
 | Resource                                               | Available | Coverage                                                                                            |
 | ------------------------------------------------------ | --------: | --------------------------------------------------------------------------------------------------- |
-| [Hosts](https://github.com/get-bb/bb/pull/9549)        |   23 / 26 | Listing, creation, providers, machine lifecycle, repositories, paths and provider CLI jobs          |
+| [Hosts](https://github.com/get-bb/bb/pull/9549)        |   24 / 26 | Listing, creation, providers, machine lifecycle, repositories, paths and provider CLI jobs          |
 | [Environments](https://github.com/get-bb/bb/pull/9550) |   11 / 11 | Discovery, explicit holds, pagination, lifecycle, repositories, paths and commits                   |
-| [Projects](https://github.com/get-bb/bb/pull/9552)     |   28 / 29 | Execution, branches, files, prompt history, attachments, sources, folders and machine configuration |
+| [Projects](https://github.com/get-bb/bb/pull/9552)     |   29 / 29 | Execution, branches, files, prompt history, attachments, sources, folders and machine configuration |
 
-Two methods belong to the future workspace UI: `hosts.pickFolder` and
-`projects.sidebarBootstrap`. The existing SDK already deprecates
+The workspace group covers `hosts.pickFolder` and `projects.sidebarBootstrap`. The existing SDK already deprecates
 `hosts.createJoinCode`; use machine creation and `enrollmentCommand()` instead.
 The one-off migration cleanup `hosts.experimental_deleteOldServerCopy` is
 intentionally omitted. All four remain on the existing SDK.
@@ -115,7 +194,7 @@ for `bb.sdk.subscribe`.
 
 Use `--json` to inspect actual references:
 
-- Keep Awake reads `ctx.hosts.list` and listens through `ctx.hosts.onChange`.
+- Keep Awake reads `ctx.hosts.list` and listens through `ctx.on("host/changed", ...)`.
   All three entries now run without `legacy`.
 - Git reads `appCtx.environments.byId().observe`. The scanner distinguishes
   instantiated receiver types for the shared `AppResource<T>` declaration;
@@ -137,12 +216,12 @@ services the scanner also visits the actual return type of `byId`. It doesn't
 infer a usable path from an exported interface alone. The parentheses in
 `ctx.threads.byId().send` stand for a call with the thread ID.
 
-| Review                                          | Source paths                     | Destination                                                                                                 |
-| ----------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| [#9516](https://github.com/get-bb/bb/pull/9516) | 4 retry and queue operations     | `ctx.threads.retry` and workspace `ctx.threads.queue`                                                       |
-| [#9527](https://github.com/get-bb/bb/pull/9527) | 68 additional thread operations  | Collections and `ctx.threads.byId(id)`                                                                      |
-| Workspace/navigation design                     | 5 presentation operations        | `open`, `paneAction`, `sidebarPage`, `tabs.get`, `tabs.update` stay on the existing API pending that design |
-| [#9534](https://github.com/get-bb/bb/pull/9534) | App hook, separate from those 77 | `appCtx.threads.byId(id).observe()` with `useObserve` in React                                              |
+| Review                                          | Source paths                     | Destination                                                    |
+| ----------------------------------------------- | -------------------------------- | -------------------------------------------------------------- |
+| [#9516](https://github.com/get-bb/bb/pull/9516) | 4 retry and queue operations     | `ctx.threads.retry` and workspace `ctx.threads.queue`          |
+| [#9527](https://github.com/get-bb/bb/pull/9527) | 68 additional thread operations  | Collections and `ctx.threads.byId(id)`                         |
+| Workspace and sidebar                           | 5 presentation operations        | `ctx.workspace.thread(id)` and `ctx.sidebar.page`              |
+| [#9534](https://github.com/get-bb/bb/pull/9534) | App hook, separate from those 77 | `appCtx.threads.byId(id).observe()` with `useObserve` in React |
 
 `archiveAll` and `archive` share a target: both archive one thread with
 cascade semantics. The two queue list contracts do **not** share a target.
@@ -155,9 +234,142 @@ Each source has one canonical destination. For alternate spellings, inspect
 Use `--prefix ctx.threads` or `--prefix appCtx.threads` with `--json` to see
 those references.
 
-The 72 thread methods and the separate app snapshot mappings are now
+All 77 thread methods and the separate app snapshot mappings are now
 available without legacy. The SDK tests linked by the inventory cover
 contract families, not every individual option. The server's
 `apps/server/test/services/plugins/plugin-sdk.test.ts` compares requests
 and caller identity. The app's `apps/app/src/lib/thread-state.test.tsx`
 checks cache handoff, watch sharing and cancellation.
+
+## File and repository ownership
+
+The scanner follows the HostFiles declaration through `ctx.files.onHost()`.
+The optional-routing entry `defaultHost()` returns the same handle, so its
+uses count against that canonical method family, not a second set of
+methods. A reference alone does not establish how a caller selected a host.
+
+Resolve repository membership explicitly with
+`ctx.environments.byId(id).repos()`, or discover repositories using
+`ctx.hosts.byId(id).discoverRepos()`. Project branches are on
+`ctx.projects.byId(id).branches()`. Use the host file service to read
+disk or a named revision. File opener selection is a typed slot, not a
+second filesystem API. The navigation service handles preview, opening
+an external editor, and revealing an existing terminal.
+
+## Execution ownership
+
+Use `terminals.create({ scope, cols, rows, start })` for an interactive
+session or a visible command. Choose exactly one thread, environment or
+host directory. A thread creation can also name a linked environment.
+Use `start: { mode: "argv", argv }` for exact arguments, rather than
+constructing a shell command. The session outlives the requesting plugin.
+Restart returns the metadata of a replacement shell. The existing handle
+still addresses the original session. Rebind with
+`const next = ctx.terminals.byId((await session.restart()).id)` before
+issuing commands or closing the replacement.
+Read output explicitly using the returned cursor and check for truncation.
+
+Keep a plugin-specific daemon operation on `ctx.remote.host(contract)`:
+the Git plugin owns Git status, diff and branch behavior. For durable
+agent work use `ctx.threads`; for owned recurring jobs use
+`ctx.background`. The audited surface has no additional general process
+primitive to migrate. This milestone does not add a parallel shell API.
+
+App terminal observers consume metadata updates from the core cache and
+use a foreground refresh while subscribed for changes outside this app.
+They do not attach a terminal socket, collect output or send input.
+
+## System configuration and administration
+
+SDK 0.6.304 accounts for all 36 `bb.sdk.system` methods. Of those,
+35 use the shared caller SDK, including the three provider reads already
+mapped above. The remaining telemetry method records bb product events;
+it is intentionally absent from Next rather than a general plugin event API.
+Stable clients are unchanged.
+
+| Import         | Server token         | Operations                                                              |
+| -------------- | -------------------- | ----------------------------------------------------------------------- |
+| `/next`        | `system`             | Config, version and attention (3)                                       |
+| `/next`        | `preferences`        | Saved UI list, revision-guarded set and unconditional reset (3)         |
+| `/next/system` | `systemSettings`     | General settings, keyboard replacement, experiment patch and reload (4) |
+| `/next/system` | `platform`           | Updates (6), CLI and skills (5), mobile metadata (2), quit status (1)   |
+| `/next/system` | `aiServices`         | List, select, test and transcribe (4)                                   |
+| `/next/system` | `machineEnvironment` | Redacted list, set, remove and full replacement (4)                     |
+
+App entries can observe config, the host directory and saved UI preferences
+through shared query caches. They do not receive these administration
+commands. Injection declares dependencies, not a security sandbox. Server
+validation remains authoritative; unloading stops future commands, not
+side effects already dispatched.
+
+Automations, Provider Usage and Docs read config to resolve placement or
+host order. Skills observes config and hosts; Thread List reads saved UI
+preferences during migration. The static scanner may not count calls
+through helper parameters. These are scoped migrations, not claims that
+their whole entries are legacy-free. Administrative commands have contract
+tests, not production plugin adoption.
+
+Across the SDK, 244 of 391 runtime paths are available, 4 partial, 1 planned
+(`bb.sdk.subscribe`), 139 unmapped and 3 not applicable. The available
+and partial paths include 200 shared implementations and 48 adapters.
+Excluding temporary build directories, 15 of 54 server, 10 of 49 app and
+1 of 15 host entries use Context.
+
+## Realtime subscriptions and reactive services
+
+At SDK 0.6.312 the seven events of `bb.sdk.subscribe` map to typed
+`ctx.on` overloads. Product changes require the respective injection;
+connection changes are a lifecycle event. Resource
+listeners preserve ID filters. The host listener also delivers reconnects.
+Concurrency Limit and Storage Retention use that combined listener, not a
+second connection subscription. No first-party plugin currently needs the
+standalone connection listener.
+
+- **Live state:** the state source’s `watch` runs for the
+  first observer of a validated input or an individual key. Release the
+  producer on abort or return cleanup. Git and GitHub PR Status keep
+  existing wire names and key tags. `publication.refresh(method, input)`
+  refreshes matching inputs or intersecting keys; omit the input for
+  method-wide refresh.
+- **Transient events:** `ctx.emit` and the app’s `ctx.on`
+  carry delivery and dismissal in Push Notifications. The existing
+  broadcast is neither private nor replayable. Automations and Account
+  Pool change messages request rereads; those are state refreshes, not
+  additional event pilots.
+
+All four previously partial RPC paths remain partial. Service publication
+covers schemas, cancellation, caller, user, descriptions and discoverability,
+not every legacy cache-tag option. Invalidation does not accept arbitrary
+tags. Typed connect and discover do not expose a raw method/output parser
+pair or an unfiltered schema catalog. Automations prefers its injected
+decision service; its RPC fallback discovers the declared method and selects
+only Provider Retry, even if another plugin publishes the same name.
+Whole-plugin cache flush has no first-party consumer and is intentionally
+omitted on Next. No stable API is removed.
+
+Of 391 runtime paths, 247 are available without legacy, four partial, 136
+unmapped and four not applicable. The 251 mapped paths comprise 201 shared
+implementations and 50 adapters. Typed watch and publish adapt existing
+registrars rather than inverting them. Context adoption is 18/54 server,
+11/49 app and 1/15 host entries, including entries that still inject legacy.
+
+## Unified plugin entries (SDK 0.6.313)
+
+All 30 entries already on Next now use `definePlugin` (22 packages).
+Twelve server and five app entries still explicitly request legacy; none
+of the worker entries on Next do. The rewrite changes the programming
+model, not the availability or implementation counts above.
+
+Compared with [0.6.312](plugin-sdk-framework/result.md), the count of
+exported preview values falls from 55 to 53. The total preview rows
+increase from 732 to 774. That count also includes types and members,
+including local dispatch on each Context. Neither count measures how
+many stable APIs have been replaced.
+
+Scoped dispatch and shared plugin binding use the same implementation
+on server and app. The worker uses the same private hook dispatcher.
+Server service subscriptions depend on the active provider and consumer
+generations. App subscriptions use the existing owner-scoped realtime
+adapter. Only declared event payloads cross that boundary, not private
+hooks, callbacks or return values. See the [shared reader](../tests/cordis-trial/native-retry.ts)
+and [host tests](../apps/server/test/services/plugins/plugin-sdk.test.ts).

@@ -1,3 +1,16 @@
+import { definePlugin, type Navigation } from "@get-bb/plugin-sdk/next";
+
+import { loadPluginApp } from "@get-bb/plugin-sdk/testing/app";
+let navigate: Navigation;
+await loadPluginApp(
+  definePlugin({
+    runtime: "app",
+    inject: ["navigate"],
+    apply(ctx) {
+      navigate = ctx.navigate;
+    },
+  }),
+);
 import { makeEnvironment } from "@bb/test-helpers/domain-fixtures";
 import type {
   AppEnvironments,
@@ -9,10 +22,12 @@ export function threadContext(
   states: Record<string, ThreadSnapshot> = {},
   environment = { path: "/work/app", hostId: "host-1" },
 ): {
+  navigate: Navigation;
   threads: AppThreads;
   environments: AppEnvironments;
 } {
   return {
+    navigate,
     environments: {
       byId(id) {
         const snapshot = {

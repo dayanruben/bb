@@ -1,4 +1,24 @@
-import type { PluginBbSdk, PluginThreadEventHandler } from "@get-bb/plugin-sdk";
+import {
+  systemSettingsService,
+  platformService,
+  aiServiceClient,
+  machineEnvironmentService,
+} from "./next-system.js";
+import type { Sidebar, Dialogs } from "../sidebar.js";
+import { publisher } from "./channels.js";
+import { listen, resourceId, scopedRequest } from "./resources.js";
+import { mentionService, interactionService } from "./interactions.js";
+import { preferenceService, systemService } from "./system.js";
+import { terminalService } from "./terminals.js";
+import { fileService } from "./files.js";
+import { workspaceService } from "./workspace.js";
+import { providerService } from "./providers.js";
+import { agentService } from "./agents.js";
+import type {
+  BbPluginApi,
+  PluginBbSdk,
+  PluginThreadEventHandler,
+} from "@get-bb/plugin-sdk";
 import type {
   CreatedThread,
   Thread,
@@ -10,7 +30,19 @@ import {
   environmentResources,
   hostResources,
 } from "./resources.js";
-import { threads, projects, environments, hosts } from "../injection.js";
+import {
+  preferences,
+  system,
+  terminals,
+  files,
+  workspace,
+  providers,
+  agents,
+  threads,
+  projects,
+  environments,
+  hosts,
+} from "../injection.js";
 import { scoped } from "../service.js";
 
 type Api = PluginBbSdk["threads"];
@@ -94,7 +126,11 @@ function follow(
   };
 }
 
-export function createProducts(sdk: () => PluginBbSdk, handlers: Handlers) {
+export function createProducts(
+  sdk: () => PluginBbSdk,
+  handlers: Handlers,
+  registrars: Pick<BbPluginApi, "agents" | "providers" | "ui" | "realtime">,
+) {
   const resolve = () => sdk().threads;
   function scope(lifetime: AbortSignal): Threads {
     function api() {
@@ -397,6 +433,17 @@ export function createProducts(sdk: () => PluginBbSdk, handlers: Handlers) {
       };
     }
     return {
+      onChange(listener, options) {
+        return listen(lifetime, options, listener, (callback) =>
+          sdk().subscribe({
+            event: "thread:changed",
+            ...(options?.threadId === undefined
+              ? {}
+              : { threadId: resourceId(options.threadId) }),
+            callback,
+          }),
+        );
+      },
       byId,
       async spawn(options) {
         return created(await api().spawn(options));
@@ -432,6 +479,43 @@ export function createProducts(sdk: () => PluginBbSdk, handlers: Handlers) {
   return {
     bind(signal: AbortSignal) {
       return {
+        "@bb/realtime": {
+          publish: publisher(registrars.realtime, signal),
+          onConnection(listener, options) {
+            return listen(signal, options, listener, (callback) =>
+              sdk().subscribe({ event: "realtime:connection", callback }),
+            );
+          },
+        } satisfies import("./legacy-realtime.js").Realtime,
+        "@bb/sidebar": {
+          async bootstrap(options) {
+            const request = scopedRequest(signal)(options);
+            return sdk().projects.sidebarBootstrap(request);
+          },
+          async page(options) {
+            const request = scopedRequest(signal)(options);
+            return sdk().threads.sidebarPage(request);
+          },
+        } satisfies Sidebar,
+        "@bb/dialogs": {
+          async pickFolder(input) {
+            const request = scopedRequest(signal)(input);
+            return sdk().hosts.pickFolder(request);
+          },
+        } satisfies Dialogs,
+        "@bb/mentions": mentionService(registrars.ui, signal),
+        "@bb/interactions": interactionService(registrars.ui, signal),
+        [preferences]: preferenceService(sdk, signal),
+        "@bb/systemSettings": systemSettingsService(sdk, signal),
+        "@bb/platform": platformService(sdk, signal),
+        "@bb/aiServices": aiServiceClient(sdk, signal),
+        "@bb/machineEnvironment": machineEnvironmentService(sdk, signal),
+        [system]: systemService(sdk, signal),
+        [terminals]: terminalService(sdk, signal),
+        [files]: fileService(sdk, signal),
+        [workspace]: workspaceService(sdk, signal),
+        [providers]: providerService(registrars.providers, sdk, signal),
+        [agents]: agentService(registrars.agents, signal),
         [threads]: scope(signal),
         [environments]: environmentResources(sdk, signal),
         [projects]: projectResources(sdk, signal),

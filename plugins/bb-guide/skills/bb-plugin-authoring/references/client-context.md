@@ -1,10 +1,60 @@
 # Client services and live reads
 
-Use SDK 0.6.271 or newer and import from `@get-bb/plugin-sdk/next`.
-A stream is a remote method that returns the **latest snapshot**. You can
-call it once or observe changes. It is not an event log or a sequence of
-chunks. Use the existing realtime API for individual events. For keyed
-batch reads keep the keyed RPC hooks.
+The plugin preview requires SDK 0.6.313; use it only for opt-in entries.
+Import from `@get-bb/plugin-sdk/next`.
+A state member returns the **latest snapshot** in an app store. On the server
+it is a one-shot read. For individual occurrences declare service events.
+
+## One reader, two bindings
+
+A shared plugin can consume the same command and event in another server
+entry and in the publisher's app. Keep the declaration and reader in a
+shared, runtime-independent file. A service in an injection list is
+named after the suffix of its key. Use a map to rename it.
+
+```ts
+import { definePlugin, defineService, remote } from "@get-bb/plugin-sdk/next";
+import * as v from "valibot";
+
+export const jobs = defineService(
+  "queue:jobs",
+  { read: remote({ input: v.string(), output: v.number() }) },
+  { events: { changed: v.string() } },
+);
+
+export const reader = definePlugin({
+  runtime: "shared",
+  inject: [jobs],
+  apply(ctx, show: (count: number) => void) {
+    ctx.on("jobs/changed", async (id) => {
+      const count = await ctx.jobs.read(id, { signal: ctx.signal });
+      if (!ctx.signal.aborted) show(count);
+    });
+  },
+});
+```
+
+The publisher declares `provides: { jobs }`, installs
+`ctx.provide("jobs", { read })` and, after committing a change, awaits
+`ctx.emit("jobs/changed", id)`. A required server reader uses
+`inject: [jobs]` and `ctx.use(reader, show)`. In the owning app, use
+`runtime: "app"`, the same injection, and
+`ctx.effect("reader", () => ctx.use(reader, show))`. The disposer aborts
+the child's signal, cancels its commands and removes its listeners.
+On the server a service event may not shadow a built-in event.
+Use a map to rename the service in that case. No server-only methods,
+live reads, ambient root or publisher handles are passed to the child.
+Keep any data sent over realtime suitable for the existing broadcast.
+The app is not a second service publisher.
+
+To type private hooks, augment `Events` in `@get-bb/plugin-sdk/next` with
+methods such as `"local/choose"(id: string): string | undefined`.
+Use `ctx.on` or `ctx.once` to listen. `await ctx.emit` visits listeners in
+order; `ctx.parallel` waits for all and aggregates errors. `ctx.serial`
+awaits the first non-nullish answer; `ctx.bail` does so synchronously.
+A `waterfall` listener accepts one `next` callback returning the same type
+as the listener. Call it at most once. These hooks are private to one
+entry generation; none of their control flow crosses a transport.
 
 ## hosts (SDK 0.6.279+)
 
@@ -25,11 +75,12 @@ server command API. A handle is synchronous, does not fetch in render,
 and returns an observable of the latest sidebar or detail state.
 
 ```tsx
-import { defineAppPlugin, slots, threads } from "@get-bb/plugin-sdk/next";
+import { definePlugin, slots, threads } from "@get-bb/plugin-sdk/next";
 import { navigation } from "@get-bb/plugin-sdk/next/app";
 import { useObserve, usePluginContext } from "@get-bb/plugin-sdk/next/react";
 
-const app = defineAppPlugin({
+const app = definePlugin({
+  runtime: "app",
   inject: { slots, work: threads },
   apply(ctx) {
     ctx.slots.register(navigation, {
@@ -63,28 +114,23 @@ double, or `renderSlot`'s `appContext` for a standalone component.
 
 ## React components and typed slots (SDK 0.6.273+)
 
-Start with a remote stream, not a model. For example, this page observes a
+Start with a state member, not a model. For example, this page observes a
 counter provided by another entry. Keep the service declaration in a shared
-contract file. The provider must invalidate the stream after successful writes.
+contract file.
 
 ```tsx
-import {
-  defineAppPlugin,
-  defineService,
-  slots,
-  stream,
-} from "@get-bb/plugin-sdk/next";
+import { definePlugin, defineService, state } from "@get-bb/plugin-sdk/next";
 import { navigation } from "@get-bb/plugin-sdk/next/app";
 import { createContextHook, useObserve } from "@get-bb/plugin-sdk/next/react";
 import * as v from "valibot";
 
 const counter = defineService("counter:values", {
-  current: stream({ input: v.null(), output: v.number() }),
+  current: state({ input: v.null(), output: v.number() }),
 });
 
-const app = defineAppPlugin({
-  inject: { slots },
-  remotes: { counter },
+const app = definePlugin({
+  runtime: "app",
+  inject: ["slots", counter],
   apply(ctx) {
     ctx.slots.register(navigation, {
       id: "counts",
@@ -100,8 +146,8 @@ export default app;
 const useBB = createContextHook<typeof app>();
 
 function Counts() {
-  const { remote } = useBB();
-  const count = useObserve(remote.counter.current);
+  const { values } = useBB();
+  const count = useObserve(values.current());
   if (count.status === "error") return <p>{count.error.message}</p>;
   return <p>{count.status === "ready" ? count.data : "Loading…"}</p>;
 }
@@ -114,8 +160,7 @@ The runtime uses the contributing slot's plugin, even inside another plugin's
 outlet. Hooks do not grant undeclared capabilities. Register in `apply`,
 not during render. See frontend-registration.md for child slots.
 
-Pass a stream method itself and, when required, its input as the second
-argument. Do not call the method first. Call ordinary remote commands in
+Pass the observable returned by the state member to useObserve. Call commands in
 event handlers. The host handles subscription, refresh and cancellation.
 Use a local model for optimistic edits or other shared state. Only publish
 it for service consumers. In React, `const model = useService(token)` follows
@@ -131,19 +176,18 @@ This counter example shows both entries together. In a plugin, keep
 
 ```ts
 import {
-  defineAppPlugin,
-  defineClientService,
   definePlugin,
+  observable,
   defineService,
   remote,
-  stream,
+  state,
   type Observable,
   type StreamSnapshot,
 } from "@get-bb/plugin-sdk/next";
 import * as v from "valibot";
 
 export const counter = defineService("counter:values", {
-  current: stream({ input: v.null(), output: v.number() }),
+  current: state({ input: v.null(), output: v.number() }),
   add: remote({ input: v.number(), output: v.number() }),
 });
 
@@ -151,30 +195,28 @@ type Model = {
   value: Observable<StreamSnapshot<number>>;
   increment(): Promise<number>;
 };
-export const counterModel = defineClientService<Model>("counter:model");
+export const counterModel = defineService<Model>("counter:model");
 
 export const server = definePlugin({
   apply(ctx) {
-    let value = 0;
+    const current = observable(0);
     ctx.provide(counter, {
-      async current() {
-        return value;
-      },
+      current,
       async add(delta) {
-        value += delta;
-        ctx.invalidate(counter, "current");
-        return value;
+        current.set(current.getSnapshot() + delta);
+        return current.getSnapshot();
       },
     });
   },
 });
 
-export const app = defineAppPlugin({
-  remotes: { counter },
+export const app = definePlugin({
+  runtime: "app",
+  inject: [counter],
   apply(ctx) {
-    const api = ctx.remote.counter;
+    const api = ctx.values;
     const model = {
-      value: ctx.observe(api.current),
+      value: api.current(),
       increment: () => api.add(1),
     };
     ctx.provide(counterModel, model);
@@ -188,13 +230,9 @@ export const app = defineAppPlugin({
 });
 ```
 
-Invalidate after committing a change, including writes outside RPC such as
-CLI commands, background work and host events. A refresh covers all inputs
-of that member in your plugin. Use the same method name on the wire when
-migrating an existing read. Don't invalidate on a read or a failed write.
-
-Create the observable once. Pass the original remote method, not a wrapper.
-For a parameterized read pass its input second: `ctx.observe(api.list, { id })`.
+Set the cell after committing a change, including writes from the CLI.
+For data owned elsewhere use a read source and the publication's refresh
+method. For a parameterized read pass the input directly: `api.list({ id })`.
 A subscription starts the read, shares the host cache and watches for
 invalidation. Subscribe in an effect or view, not during collection.
 Unsubscribe when the view closes. The last subscriber releases the watch;
@@ -225,3 +263,59 @@ To test, use `loadPluginApp(entry, { pluginId, remote })` from
 `remote.onInvalidate(pluginId, listener)` returning an unsubscribe function.
 Send the server's tags to that listener, or null for all reads. The test
 collector commits after synchronous setup; it does not mount effects.
+
+## Observable app providers (SDK 0.6.287)
+
+Inject providers in an app entry. Read the directory with useObserve(ctx.providers.observe()) or observe models, state and usage via ctx.providers.byId(id). Snapshots are read-only; provider mutations and registration are server-only.
+
+Pass `provider.models({environmentId}).observe()` to `useObserve` from `/next/react`. The directory includes disabled providers with known metadata. Use server `providers.list` for routed availability. Health can be `notFound` and usage is a cached read, not a live metering feed.
+
+## App navigation (SDK 0.6.288)
+
+Inject { navigation: navigate } with navigate from /next/app. Use ctx.navigation.toThread(id), toProject, toPluginPanel, toSettings, toPluginManagement, openUrl, threadHref or settingsHref. The navigation token remains the panel registration target.
+
+Call commands from handlers or effects, not during registration. Slot contexts target their own surface; entry commands use the focused surface. Panel options use search, not experimental_search.
+
+## Composer commands (SDK 0.6.289)
+
+Inject composer from /next/app. ctx.composer.open({ initialPrompt, focusPrompt: true }) opens a draft without sending a turn. Use replacePrompt only to intentionally replace an existing draft. insert(parts) and focus() return false when there is no active composer.
+
+## Workspace panes and tabs (SDK 0.6.290)
+
+Inject workspace from /next. On the server, workspace.thread(id) binds open, pane and tabs.get/update. In the app, use workspace.observe() for the split layout, and thread(id).open(), focus() or tabs.observe() for local UI.
+
+An empty pane list means there is no split layout. Focus uses split placement: focus a visible thread or open it if absent. App tab snapshots use the shared thread-detail subscription.
+
+## Sidebar and native folders (SDK 0.6.291)
+
+Use sidebar and dialogs from /next/app in either entry. Server: sidebar.bootstrap(options?), sidebar.page({ cursor }), dialogs.pickFolder({ hostId, clientHostId }). App: useObserve(ctx.sidebar.observe()) for the full navigation snapshot; dialogs.pickFolder({ hostId }) resolves the local client identity and rejects unsupported or remote targets. A null path means dismissal.
+
+## Question renderers and mentions (SDK 0.6.293)
+
+Register the shared contract with ctx.slots.register(question, { component: Card, invalid: Fallback }). InteractionProps<typeof question> exposes validated interaction.payload, submit(value) and cancel(). On the server, inject mentions from /next/app and call mentions.register({ id, label, search, resolve }); use call.signal and return { context, images }.
+
+The fallback can cancel an invalid card. A submission validates against the output schema before forwarding the original JSON. Continue using the same id for existing cards.
+
+## Terminal observation (SDK 0.6.297)
+
+Inject terminals from /next in an app. useObserve(ctx.terminals.byId(id).observe()) reads session metadata, not the PTY stream. Use output({ sinceSeq, limitChunks }) explicitly for bounded replay. App handles cannot send input, resize, restart or close a session.
+
+Active observers share core session updates. A foreground metadata refresh every five seconds covers external changes, including sessions without a thread. There is no background output capture. Use useObserve from /next/react for React.
+
+## File openers and terminal navigation (SDK 0.6.298)
+
+Register fileOpener from /next/app with ctx.slots.register(fileOpener, { id, title, extensions, filenames, component }). The component receives path, source with optional hostId, lineRange and Original. Inject navigate to openFilePreview, openFileExternally or openTerminal({ terminalId }) in the owning surface.
+
+Use target.ref on workspace previews for a revision. Render Original to delegate to the built-in viewer. The identity of lineRange changes on repeated navigation. Opening a terminal reveals an existing compatible session; it never creates one. Require SDK 0.6.298 for these navigation methods even when using only the earlier navigate token.
+
+## Observable system configuration (SDK 0.6.300)
+
+Inject system and hosts from /next in an app. useObserve(ctx.system.observe()) reads the current config; useObserve(ctx.hosts.observe()) reads the host directory. Both use the existing app cache and release subscriptions on teardown.
+
+Read primaryHostId explicitly and handle a missing, offline or unknown host before opening a file. Import useObserve from /next/react. Require SDK 0.6.300 for the new hosts.observe method.
+
+## Shared UI preferences (SDK 0.6.301)
+
+Inject preferences from /next. On the server, list() returns saved UI preferences. Use set({ key, value, expectedRevision }) for a guarded write; reset({ key }) resets unconditionally. In an app, useObserve(ctx.preferences.observe()) reads the shared saved snapshot.
+
+These are bb UI preferences, not per-plugin settings. Handle a revision conflict by rereading and reconciling the intended change. The app snapshot does not include uncommitted local edits.

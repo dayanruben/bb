@@ -1,4 +1,4 @@
-import { legacy, definePlugin, type Context } from "@get-bb/plugin-sdk/next";
+import { definePlugin, type Context } from "@get-bb/plugin-sdk/next";
 import {
   normalizeUsageMeasurement,
   selectUsageResources,
@@ -157,7 +157,7 @@ function resourceProvider(
   };
 }
 
-const inject = { legacy } as const;
+const inject = ["providers", "hosts", "legacy", "system"] as const;
 export default definePlugin({ inject, apply: providerUsagePlugin });
 
 function providerUsagePlugin(ctx: Context<typeof inject>): void {
@@ -214,12 +214,12 @@ function providerUsagePlugin(ctx: Context<typeof inject>): void {
     signal: AbortSignal,
   ): Promise<UsageSnapshot> => {
     const [hosts, sources, catalog, config] = await Promise.all([
-      bb.sdk.hosts
-        .list()
+      ctx.hosts
+        .list({ signal })
         .then((hosts) => hosts.filter((host) => host.type !== "ephemeral")),
       ctx.remote.discover(usageSource, "listResources", { signal }),
-      bb.sdk.providers.catalog().catch(() => []),
-      bb.sdk.system.config().catch(() => null),
+      ctx.providers.catalog().catch(() => []),
+      ctx.system.config({ signal }).catch(() => null),
     ]);
     const providers: ProviderMetadata[] = catalog.map(
       (entry) =>
@@ -400,6 +400,6 @@ function providerUsagePlugin(ctx: Context<typeof inject>): void {
   const markDirty = () => {
     for (const value of measurements.values()) value.loadedAt = 0;
   };
-  ctx.on("thread.idle", markDirty);
-  ctx.on("thread.failed", markDirty);
+  ctx.on("thread/idle", markDirty);
+  ctx.on("thread/failed", markDirty);
 }

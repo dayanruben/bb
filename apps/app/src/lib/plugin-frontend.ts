@@ -27,9 +27,20 @@ import { pluginShellSummaryQueryOptions } from "@/hooks/queries/plugin-shell-sum
 import { isPluginAccessDenied } from "@/lib/plugin-shell-access";
 import { toast as pluginToast } from "@/lib/plugin-sonner";
 import { isOfficialPlugin } from "@/lib/official-plugins";
-import { createClientRegistry } from "@get-bb/plugin-sdk/internal/plugin-app-collector";
+import {
+  focusedPluginActions,
+  useBindPluginActionContext,
+} from "./plugin-action-context-provider";
+import { useAppNavigationHost } from "./app-navigation-host";
+import {
+  appRealtime,
+  appActions,
+  scopeAppActions,
+  createClientRegistry,
+} from "@get-bb/plugin-sdk/internal/plugin-app-collector";
 import { appQueryClient } from "./app-query-client";
-import { createAppResources } from "./app-resources";
+import { wsManager } from "./ws";
+import { createAppWorkspace, createAppResources } from "./app-resources";
 import { createAppThreads } from "./app-threads";
 import {
   setServerPluginsStarting,
@@ -270,7 +281,14 @@ export function installPluginRuntime(): BbPluginRuntime {
     jsxRuntime,
     jsxDevRuntime,
     useAppContext() {
-      return getPluginAppContext(usePluginId());
+      const id = usePluginId();
+      const root = getPluginAppContext(id);
+      const bind = useBindPluginActionContext();
+      const host = useAppNavigationHost();
+      return react.useMemo(
+        () => scopeAppActions(root, () => bind(id, () => host)),
+        [root, id, bind, host],
+      );
     },
     pluginSdkApp: {
       ...pluginSdkAppImplementation,
@@ -989,7 +1007,17 @@ async function reconcileCandidate(
       );
     },
     createAppThreads(appQueryClient, controller.signal),
-    createAppResources(appQueryClient, controller.signal),
+    {
+      ...createAppResources(appQueryClient, controller.signal),
+      "@bb/realtime": appRealtime(pluginId, controller.signal, (receive) =>
+        wsManager.onPluginSignal(receive),
+      ),
+      ...appActions(
+        controller.signal,
+        () => focusedPluginActions(pluginId),
+        createAppWorkspace(appQueryClient, controller.signal),
+      ),
+    },
   );
   let appContext: object | undefined;
   let collected: ReturnType<typeof collectPluginAppRegistrations>;

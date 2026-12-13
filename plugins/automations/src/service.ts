@@ -24,6 +24,7 @@ import {
 import { createAutomationId } from "./ids.js";
 import {
   providerRoutingForEnvironment,
+  type ProviderReads,
   resolvePermissionMode,
 } from "./provider-permissions.js";
 import { publishAutomationChange } from "./realtime.js";
@@ -80,15 +81,17 @@ import {
 type ProjectReads = Pick<Projects, "list"> & {
   byId(id: string): Pick<Project, "get">;
 };
+export interface SystemReads {
+  config(): Promise<{ primaryHostId: string | null }>;
+}
 type ServiceApi = Pick<BbPluginApi, "realtime" | "log"> & {
   server: Pick<
     BbPluginApi["server"],
     "loopbackBaseUrl" | "experimental_dataDir"
   >;
   sdk: {
-    system: { config(): Promise<{ primaryHostId: string | null }> };
     projects: Pick<BbPluginApi["sdk"]["projects"], "get">;
-    providers: Pick<BbPluginApi["sdk"]["providers"], "list">;
+
     threads: Pick<BbPluginApi["sdk"]["threads"], "get">;
   };
 };
@@ -377,6 +380,7 @@ function toStoredAutomationReadResult(
 }
 
 async function resolveWorkingDirectoryForDisplay(args: {
+  system: SystemReads;
   bb: Pick<ServiceApi, "log" | "sdk">;
   pluginDataDir: string;
   automation: AutomationResponse;
@@ -386,7 +390,7 @@ async function resolveWorkingDirectoryForDisplay(args: {
     const resolve = createScriptWorkingDirectoryResolver({
       sdk: args.bb.sdk,
       pluginDataDir: args.pluginDataDir,
-      serverHostId: (await args.bb.sdk.system.config()).primaryHostId,
+      serverHostId: (await args.system.config()).primaryHostId,
     });
     return await resolve(args.automation.projectId, args.workingDirectory);
   } catch (error) {
@@ -398,6 +402,7 @@ async function resolveWorkingDirectoryForDisplay(args: {
 }
 
 async function withResolvedWorkingDirectory(args: {
+  system: SystemReads;
   bb: Pick<ServiceApi, "log" | "sdk">;
   pluginDataDir: string;
   automation: AutomationResponse;
@@ -410,6 +415,7 @@ async function withResolvedWorkingDirectory(args: {
     execution: {
       ...execution,
       resolvedWorkingDirectory: await resolveWorkingDirectoryForDisplay({
+        system: args.system,
         bb: args.bb,
         pluginDataDir: args.pluginDataDir,
         automation,
@@ -420,6 +426,7 @@ async function withResolvedWorkingDirectory(args: {
 }
 
 async function toEditableAutomationResponse(args: {
+  system: SystemReads;
   bb: Pick<ServiceApi, "log" | "sdk">;
   pluginDataDir: string;
   automation: AutomationResponse;
@@ -444,6 +451,7 @@ async function toEditableAutomationResponse(args: {
 }
 
 async function toEditableAutomationReadResult(args: {
+  system: SystemReads;
   bb: Pick<ServiceApi, "log" | "sdk">;
   pluginDataDir: string;
   row: AutomationRow;
@@ -455,6 +463,7 @@ async function toEditableAutomationReadResult(args: {
   );
   if ("problem" in automation) return automation;
   return toEditableAutomationResponse({
+    system: args.system,
     bb: args.bb,
     pluginDataDir: args.pluginDataDir,
     automation,
@@ -622,7 +631,9 @@ function defaultScriptWorkingDirectory(
 }
 
 export function createAutomationService(args: {
+  system: SystemReads;
   projects: ProjectReads;
+  providers: ProviderReads;
   bb: ServiceApi;
   threads: AgentThreads;
   db: Db;
@@ -661,6 +672,7 @@ export function createAutomationService(args: {
 
     get(input) {
       return toEditableAutomationReadResult({
+        system: args.system,
         bb,
         pluginDataDir,
         row: requireProjectAutomation(db, input),
@@ -677,7 +689,7 @@ export function createAutomationService(args: {
       await assertNotRecursiveCreation(bb, db, payload.createdByThreadId);
       if (payload.execution.mode === "agent") {
         await resolvePermissionMode(
-          bb,
+          args.providers,
           payload.execution.providerId,
           payload.execution.permissionMode,
           providerRoutingForEnvironment(payload.execution.environment),
@@ -693,7 +705,7 @@ export function createAutomationService(args: {
           payload.execution.workingDirectory === undefined
             ? defaultScriptWorkingDirectory(
                 project,
-                (await bb.sdk.system.config()).primaryHostId,
+                (await args.system.config()).primaryHostId,
               )
             : AUTOMATION_STORAGE_WORKING_DIRECTORY,
       });
@@ -726,6 +738,7 @@ export function createAutomationService(args: {
       }
       publishAutomationChange(bb, payload.projectId, "automations-changed");
       return withResolvedWorkingDirectory({
+        system: args.system,
         bb,
         pluginDataDir,
         automation: toStoredAutomationResponse(pluginDataDir, created),
@@ -773,7 +786,7 @@ export function createAutomationService(args: {
       if (input.execution !== undefined) {
         if (input.execution.mode === "agent") {
           await resolvePermissionMode(
-            bb,
+            args.providers,
             input.execution.providerId,
             input.execution.permissionMode,
             providerRoutingForEnvironment(input.execution.environment),
@@ -790,7 +803,7 @@ export function createAutomationService(args: {
                   input.execution.workingDirectory === undefined
                 ? defaultScriptWorkingDirectory(
                     project,
-                    (await bb.sdk.system.config()).primaryHostId,
+                    (await args.system.config()).primaryHostId,
                   )
                 : AUTOMATION_STORAGE_WORKING_DIRECTORY,
         });
@@ -808,7 +821,7 @@ export function createAutomationService(args: {
           input.agent.target?.type === "environment"
         ) {
           await resolvePermissionMode(
-            bb,
+            args.providers,
             updatedExecution.providerId,
             updatedExecution.permissionMode,
             providerRoutingForEnvironment(updatedExecution.environment),
@@ -874,6 +887,7 @@ export function createAutomationService(args: {
       }
       publishAutomationChange(bb, input.projectId, "automations-changed");
       return withResolvedWorkingDirectory({
+        system: args.system,
         bb,
         pluginDataDir,
         automation: toStoredAutomationResponse(pluginDataDir, updated),
@@ -976,7 +990,7 @@ export function createAutomationService(args: {
                 resolveWorkingDirectory: createScriptWorkingDirectoryResolver({
                   sdk: bb.sdk,
                   pluginDataDir,
-                  serverHostId: (await bb.sdk.system.config()).primaryHostId,
+                  serverHostId: (await args.system.config()).primaryHostId,
                 }),
               });
             }

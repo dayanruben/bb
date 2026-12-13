@@ -1,3 +1,4 @@
+import { definePlugin, type Preferences } from "@get-bb/plugin-sdk/next";
 import {
   cliCommand,
   defineCli,
@@ -136,13 +137,14 @@ export class PreferenceValidationError extends Error {
 
 export async function migrateFromUiPreferences(
   bb: BbPluginApi,
+  source: Pick<Preferences, "list">,
 ): Promise<{ migrated: PreferenceKey[] }> {
   const done = await bb.storage.kv.get<boolean>(MIGRATION_KV_KEY);
   if (done === true) return { migrated: [] };
   const migrated: PreferenceKey[] = [];
   let entries: Record<string, { value: unknown } | undefined>;
   try {
-    const response = await bb.sdk.system.uiPreferences.list();
+    const response = await source.list();
     entries = response.preferences as Record<
       string,
       { value: unknown } | undefined
@@ -198,7 +200,13 @@ const JSON_OPTION = {
   description: "Emit machine-readable JSON",
 } as const;
 
-export default async function threadListPlugin(bb: BbPluginApi) {
+export default definePlugin({
+  inject: ["legacy", "preferences"],
+  apply(ctx) {
+    return threadListPlugin(ctx.legacy, ctx.preferences);
+  },
+});
+async function threadListPlugin(bb: BbPluginApi, source: Preferences) {
   const store = createPreferenceStore(bb);
 
   bb.rpc.register(threadListRpcContract, {
@@ -313,7 +321,7 @@ export default async function threadListPlugin(bb: BbPluginApi) {
     }),
   );
 
-  const { migrated } = await migrateFromUiPreferences(bb);
+  const { migrated } = await migrateFromUiPreferences(bb, source);
   if (migrated.length > 0) {
     bb.log.info(
       `migrated sidebar preferences from bb settings: ${migrated.join(", ")}`,
