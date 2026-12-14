@@ -5,6 +5,30 @@ Import from `@get-bb/plugin-sdk/next`.
 A state member returns the **latest snapshot** in an app store. On the server
 it is a one-shot read. For individual occurrences declare service events.
 
+## Palette commands and thread actions (SDK 0.6.314)
+
+Import command and threadAction from @get-bb/plugin-sdk/next/app. Inject slots and use ctx.slots.register(command, registration) or ctx.slots.register(threadAction, registration). Use keyScope: "pluginPage" for a page-only shortcut. A thread action reads { threadIds, threads } in useData and returns data for item and bulkItem.
+
+The existing collector owns duplicate IDs, shortcut rules and header placement. Command callbacks receive threadId, projectId and the focused panel. Thread actions receive the panel, data and thread or selection. These are partial mappings: callbacks do not receive the V1 SDK, navigation, composer or thread requests. Audit focused-surface access and retained callbacks before expanding the contract.
+
+## Message renderers (SDK 0.6.315)
+
+Import messageDirective and codeFenceRenderer from @get-bb/plugin-sdk/next/app. Inject slots, then call ctx.slots.register(messageDirective, { id, component }) or ctx.slots.register(codeFenceRenderer, { id, languages, component }). Treat message content as untrusted. Render Original for a fence you cannot display.
+
+The existing host handles directive names, language conflicts, streaming updates and fallback. Check streaming identity and selection when stabilizing these targets.
+
+## Composer customization and commands (SDK 0.6.316)
+
+Import composerCustomization and composerCommand from @get-bb/plugin-sdk/next/app. Inject slots and call ctx.slots.register(composerCustomization, { id, plusMenu, popups }) or ctx.slots.register(composerCommand, { id, title, run }). Both menu and command handlers receive { composer } for the editor handling the action. Use composer.replace(update) or composer.openPopup(id) on that handle.
+
+These partial adapters share command IDs, popup IDs, scopes and validation with V1. The handling composer exposes draft editing, focus and popup controls, not the browser SDK, navigation or submission. Audit additional editor operations before widening it. Use the separately injected composer service for entry-level actions.
+
+## Sidebar footer contributions (SDK 0.6.317)
+
+Import sidebarFooter from @get-bb/plugin-sdk/next/app and inject slots. Register a disclosure with ctx.slots.register(sidebarFooter, { kind: "disclosure", id, label, icon, component }) and keep its open, close and toggle controls. For a button use kind: "action" with onActivate instead of component.
+
+Both V1 footer paths use the same host namespace. These mappings are partial: actions get the focused panel and openPluginDetails, not a browser SDK. Audit the callback scope and controller lifetime before stabilization.
+
 ## One reader, two bindings
 
 A shared plugin can consume the same command and event in another server

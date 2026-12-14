@@ -27,6 +27,9 @@ it("requires a migration decision for every public SDK key and verifies mapped t
   );
   for (const path of [
     "ctx.on",
+    "ctx.discover",
+    "ctx.pluginId",
+    "ctx.inject",
     "ctx.emit",
     "./next#Published.refresh",
     "./next#state",
@@ -48,6 +51,10 @@ it("requires a migration decision for every public SDK key and verifies mapped t
   expect(declared.has("appCtx.workspace.thread().tabs.update")).toBe(false);
 
   for (const path of [
+    "./next#defineRemote",
+    "ctx.remote.discover",
+    "./next#status",
+    "ctx.status.needsConfiguration",
     "appCtx.observe",
     "./next#stream",
     "./next#defineClientService",
@@ -66,6 +73,7 @@ it("requires a migration decision for every public SDK key and verifies mapped t
   ])
     expect(declared.has(path), path).toBe(false);
   for (const [name, target, availability, implementation] of [
+    ["onInstall", "on", "available", "adapter"],
     ["sdk.subscribe", "on", "available", "shared"],
     ["realtime.publish", "emit", "available", "adapter"],
     ["rpc.experimental_whileWatched", "provide", "available", "adapter"],
@@ -77,12 +85,7 @@ it("requires a migration decision for every public SDK key and verifies mapped t
       "adapter",
     ],
     ["sdk.plugins.callRpc", "remote.connect", "partial", "adapter"],
-    [
-      "sdk.plugins.experimental_discoverRpc",
-      "remote.discover",
-      "partial",
-      "adapter",
-    ],
+    ["sdk.plugins.experimental_discoverRpc", "discover", "partial", "adapter"],
   ])
     expect(
       rows.find((row) => row.key === "method bb." + name),
@@ -96,7 +99,77 @@ it("requires a migration decision for every public SDK key and verifies mapped t
   expect(
     rows.find((row) => row.key === "method bb.rpc.experimental_invalidateAll"),
   ).toMatchObject({ availability: "not-applicable", disposition: "omit" });
+  expect(
+    rows.find((row) => row.key === "method bb.status.needsConfiguration"),
+  ).toMatchObject({
+    disposition: "review",
+    availability: "unmapped",
+  });
+  expect(rows.find((row) => row.key === "property bb.pluginId")).toMatchObject({
+    target: "ctx.pluginId",
+    availability: "available",
+    implementation: "shared",
+    targetDeclared: true,
+    compatibility: "test-linked",
+  });
   expect(declared.has("appCtx.realtime.publish")).toBe(false);
+  for (const [name, target] of [
+    ["app.commands.register", "command"],
+    ["app.slots.commandPaletteAction", "command"],
+    ["app.slots.experimental_threadAction", "threadAction"],
+  ]) {
+    expect(
+      rows.find((row) => row.key === "method " + name),
+      name,
+    ).toMatchObject({
+      target: "./next/app#" + target,
+      availability: "partial",
+      implementation: "adapter",
+      targetDeclared: true,
+    });
+  }
+  for (const [name, target] of [
+    ["app.slots.messageDirective", "messageDirective"],
+    ["app.slots.experimental_codeFenceRenderer", "codeFenceRenderer"],
+  ]) {
+    expect(
+      rows.find((row) => row.key === "method " + name),
+      name,
+    ).toMatchObject({
+      target: "./next/app#" + target,
+      availability: "available",
+      implementation: "adapter",
+      targetDeclared: true,
+    });
+  }
+  for (const [name, target] of [
+    ["app.composer.customize", "composerCustomization"],
+    ["app.composer.experimental_registerCommand", "composerCommand"],
+  ]) {
+    expect(
+      rows.find((row) => row.key === "method " + name),
+      name,
+    ).toMatchObject({
+      target: "./next/app#" + target,
+      availability: "partial",
+      implementation: "adapter",
+      targetDeclared: true,
+    });
+  }
+  for (const [name, target] of [
+    ["app.experimental_sidebarFooter.register", "sidebarFooter"],
+    ["app.slots.sidebarFooterAction", "sidebarFooter"],
+  ]) {
+    expect(
+      rows.find((row) => row.key === "method " + name),
+      name,
+    ).toMatchObject({
+      target: "./next/app#" + target,
+      availability: "partial",
+      implementation: "adapter",
+      targetDeclared: true,
+    });
+  }
   const systemMethods = rows.filter(
     (row) => row.kind === "method" && row.name.startsWith("bb.sdk.system."),
   );

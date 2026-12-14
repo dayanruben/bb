@@ -52,6 +52,12 @@ import type { System as SystemBinding } from "./system.js";
 export type { AppSystem } from "./system.js";
 import type { Preferences } from "./preferences.js";
 export type { Preferences, AppPreferences } from "./preferences.js";
+import {
+  injectOptional,
+  type ObserveServices,
+  type OptionalImports,
+  type OptionalContext,
+} from "./internal/optional.js";
 import { setupEffect } from "./effects.js";
 import type {
   Projects as ProjectsBinding,
@@ -131,8 +137,8 @@ export {
   paths,
 } from "./injection.js";
 import {
+  ownedKey,
   type StreamKey,
-  type Clients,
   type Namespaces,
   type ServiceDefinition,
   type ServiceImplementation,
@@ -160,14 +166,14 @@ export {
   type Observable,
   type StreamSnapshot,
 } from "./client.js";
-import type { Remote } from "./remote.js";
+import { serviceAccess, type Discover, type Remote } from "./remote.js";
 import {
   defineAppPlugin,
   type AppImports,
   type AppContext,
 } from "./next-app.js";
 export { type AppContext, type AppOutlet } from "./next-app.js";
-export { defineRemote, type Remote } from "./remote.js";
+export type { Remote } from "./remote.js";
 import {
   defineHostPlugin,
   type HostImports,
@@ -313,6 +319,11 @@ export type Context<
   P extends Namespaces = {},
 > = ServerContext<I, P> & Injected<Named<I>> & ServiceEvents<Contracts<I>, P>;
 type Lifecycle<I extends Imports> = {
+  "plugin/install": [
+    handler: Parameters<BbPluginApi["onInstall"]>[0],
+    options?: { signal?: AbortSignal },
+  ];
+} & {
   [E in EventName as Slash<E>]: [
     handler: PluginThreadEventHandler<LegacyEvent<E> & PluginThreadEventName>,
     options?: { signal?: AbortSignal },
@@ -325,8 +336,12 @@ type Listen<T> = <E extends keyof T & string>(
   ...args: T[E] extends unknown[] ? T[E] : never
 ) => () => void;
 interface ServerContext<I extends Imports, P extends Namespaces> {
+  /** The installed id of this server entry, including when installed under a different name. */
+  readonly pluginId: string;
   readonly signal: AbortSignal;
   readonly remote: Remote;
+  /** Find implementations by projected wire method, across owners. A multi-method service needs { by }. */
+  readonly discover: Discover;
   on: Listen<Lifecycle<I>>;
   once: Listen<Lifecycle<I>>;
   provide<K extends keyof P & string>(
@@ -343,6 +358,11 @@ interface ServerContext<I extends Imports, P extends Namespaces> {
     key: K,
     methods: Services[K] & Methods<Services[K]>,
   ): void;
+  /** Run synchronous child setup while every named local service is available. Returns a disposer. */
+  inject<const D extends OptionalImports>(
+    services: D,
+    setup: (ctx: OptionalContext<Contracts<D>>) => void | (() => void),
+  ): () => void;
   /** Look up an optional service at point of use, not once at activation. */
   get<S extends ServiceDefinition>(service: S): ServiceInstance<S> | undefined;
   get<K extends ServiceKey>(key: K): Services[K] | undefined;
@@ -351,7 +371,11 @@ interface ServerContext<I extends Imports, P extends Namespaces> {
 export type ObservedRead<
   S extends ServiceDefinition,
   K extends StreamKey<S>,
-> = { readonly signal: AbortSignal } & (S["methods"][K] extends { keyed: true }
+> = {
+  readonly signal: AbortSignal;
+  /** Schedule a reread of this input or key only. Inert after release. */
+  readonly refresh: () => void;
+} & (S["methods"][K] extends { keyed: true }
   ? { readonly key: string }
   : S["methods"][K] extends {
         input: infer Schema extends
@@ -362,6 +386,7 @@ export type ObservedRead<
       }
     : never);
 interface Binding {
+  observe?: ObserveServices;
   runtime?: ReturnType<
     typeof import("./internal/context-runtime.js").createContextRuntime
   >;
@@ -393,16 +418,11 @@ type Injected<I> = {
         : never;
 };
 
-type ServerOptions<
-  I extends Imports,
-  P extends Namespaces,
-  R extends Namespaces,
-> = {
+type ServerOptions<I extends Imports, P extends Namespaces> = {
   runtime?: "server";
   inject?: I;
   provides?: P;
-  remotes?: R;
-  apply(ctx: Context<I, P> & Clients<R>): void | Promise<void>;
+  apply(ctx: Context<I, P>): void | Promise<void>;
 };
 import type {
   PluginRpcContract,
@@ -437,8 +457,7 @@ export function definePlugin<
 export function definePlugin<
   const I extends Imports = {},
   const P extends Namespaces = {},
-  const R extends Namespaces = {},
->(options: ServerOptions<I, P, R>): Definition;
+>(options: ServerOptions<I, P>): Definition;
 export function definePlugin(options: { runtime?: string }): unknown {
   switch (options.runtime) {
     case "shared":
@@ -455,20 +474,21 @@ export function definePlugin(options: { runtime?: string }): unknown {
       );
     case undefined:
     case "server":
-      return defineServer(
-        options as ServerOptions<Imports, Namespaces, Namespaces>,
-      );
+      return defineServer(options as ServerOptions<Imports, Namespaces>);
     default:
       throw Error("Unknown plugin runtime");
   }
 }
-function defineServer<
-  I extends Imports,
-  P extends Namespaces,
-  R extends Namespaces,
->(options: ServerOptions<I, P, R>): Definition {
+function defineServer<I extends Imports, P extends Namespaces>(
+  options: ServerOptions<I, P>,
+): Definition {
+  if ("remotes" in options)
+    throw Error(
+      "Use inject for local services or ctx.remote.connect(service) for RPC",
+    );
   const { inject, services: contracts } = declarations(options.inject);
   const provides: Namespaces = Object.freeze({ ...options.provides });
+  for (const service of Object.values(provides)) ownedKey(service);
   return Object.freeze({
     apiVersion: "context-preview.1",
     inject,
@@ -477,15 +497,18 @@ function defineServer<
       const { signal } = binding;
       if (!binding.runtime?.bindPlugin)
         throw Error("Requires bb Plugin SDK >=0.6.313");
-      const { hooks, remote, clients } = binding.runtime.bindPlugin(
-        contracts,
-        provides,
-        options.remotes,
-      );
+      const { hooks, remote } = binding.runtime.bindPlugin(contracts, provides);
       const ctx = {
         signal,
-        remote,
+        ...serviceAccess(remote),
         ...hooks,
+        inject(
+          services: OptionalImports,
+          setup: Parameters<typeof injectOptional>[2],
+        ) {
+          signal.throwIfAborted();
+          return injectOptional(binding.observe, services, setup);
+        },
         effect(setup: () => Cleanup) {
           bb.onDispose(setupEffect(signal, setup));
         },
@@ -496,6 +519,7 @@ function defineServer<
               return binding.provide(key, methods);
             key = provides[key]!;
           }
+          const id = ownedKey(key);
           if (!binding.publish)
             throw new Error("Requires bb Plugin SDK >=0.6.269");
           if (!binding.runtime?.prepare)
@@ -505,14 +529,18 @@ function defineServer<
             publication,
             commit,
           } = binding.runtime.prepare(key, methods);
-          binding.publish(key.key, local, publication);
+          binding.publish(id, local, publication);
           return commit();
         }) as Context["provide"],
         get: ((key: ServiceKey | ServiceDefinition) => {
           signal.throwIfAborted();
-          return binding.get(typeof key === "string" ? key : key.key);
+          return binding.get(typeof key === "string" ? key : ownedKey(key));
         }) as Context["get"],
       } as unknown as Context;
+      Object.defineProperty(ctx, "pluginId", {
+        value: bb.pluginId,
+        enumerable: true,
+      });
       const services: Capabilities & Partial<ServerServices> = {
         ...(binding.runtime?.products ?? binding.products),
         [legacy]: bb,
@@ -534,16 +562,8 @@ function defineServer<
         },
       };
       try {
-        for (const [alias, client] of Object.entries(clients)) {
-          if (alias in ctx) throw Error("Reserved Context alias: " + alias);
-          Object.defineProperty(ctx, alias, {
-            value: client,
-            enumerable: true,
-          });
-        }
         await options.apply(
-          bind(ctx, inject, services, binding.get) as Context<I, P> &
-            Clients<R>,
+          bind(ctx, inject, services, binding.get) as Context<I, P>,
         );
       } finally {
         registering = false;
