@@ -1,14 +1,18 @@
 import {
+  Workspace,
+  Ui,
+  Shell,
   Composer,
   Environments,
   Hosts,
   Navigate,
   Projects,
+  Providers,
   Threads,
   ThreadsView,
+  ThreadSections,
 } from "@get-bb/plugin";
 import { definePlugin } from "@get-bb/plugin/app";
-import { ThreadSections } from "@get-bb/plugin/experimental";
 import type { ThreadListProps } from "@get-bb/plugin/ui";
 import { Layout } from "./shared/layout.js";
 import { CompactViewportOverrideProvider } from "@/components/ui/hooks/use-compact-viewport";
@@ -51,12 +55,16 @@ function ThreadListReveal() {
 
 export default definePlugin({
   inject: [
+    Workspace,
+    Ui,
+    Shell,
     Composer,
     Environments,
     Hosts,
     Layout,
     Navigate,
     Projects,
+    Providers,
     Threads,
     ThreadSections,
     ThreadsView,

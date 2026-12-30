@@ -2,6 +2,7 @@ import {
   v1Api,
   v1AppExports,
   v1Hooks,
+  v1RootExports,
   v1ServerExports,
 } from "../../plugin/src/internal/v1-api.ts";
 
@@ -41,7 +42,16 @@ export function renderRenamedIndex() {
       .sort(([, left], [, right]) => right.length - left.length)[0][0];
   const same = (name, { to, note }) =>
     !note && name.replace(/^bb\.(?:sdk\.)?/u, "") === to;
-  const exports = Object.entries({ ...v1ServerExports, ...v1AppExports });
+  const exports = Object.entries({
+    ...v1ServerExports,
+    ...v1AppExports,
+    ...Object.fromEntries(
+      Object.entries(v1RootExports).map(([name, to]) => [
+        name,
+        `${to} from @get-bb/plugin`,
+      ]),
+    ),
+  });
   return {
     filename: "renamed-api-index.md",
     content: [
@@ -79,9 +89,11 @@ export function renderRenamedIndex() {
         ["V1", "`@get-bb/plugin`"],
         exports.map(([name, to]) => `| ${code(name)} | ${code(to)} |`),
       ),
-      "Other exports of `@get-bb/plugin-sdk/app` are in `@get-bb/plugin/ui`, or in",
-      "`@get-bb/plugin/experimental-ui` without the `experimental_` or `Experimental`",
-      "in front.",
+      "`Ui.Icon` and the others with a service in front come from that service: import",
+      "`Ui` from `@get-bb/plugin` and add it to the `inject` of the app entry.",
+      "",
+      "Other exports of `@get-bb/plugin-sdk/app` are in `@get-bb/plugin/ui`, without",
+      "the `experimental_` or `Experimental` in front.",
       "",
     ].join("\n"),
   };

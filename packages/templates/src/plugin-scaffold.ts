@@ -267,7 +267,6 @@ async function assertInsidePlugin(
 }
 
 interface SetPluginSdkPinArgs {
-  minimumSdk?: string;
   addPluginPackage?: boolean;
   rootDir: string;
   sdkVersion: string;
@@ -299,7 +298,6 @@ export async function setPluginSdkPin(
   const { rootDir, sdkVersion, sdkInDependencies, dryRun = false } = args;
   const plan = await planManifest(rootDir, sdkVersion, {
     sdkInDependencies,
-    minimumSdk: args.minimumSdk,
     addPluginPackage: args.addPluginPackage ?? false,
     shimmedTypePins: "declared",
   });
@@ -334,7 +332,7 @@ async function planManifest(
   sdkVersion: string,
   options: {
     sdkInDependencies: boolean;
-    minimumSdk: string | undefined;
+    minimumSdk?: string;
     addPluginPackage?: boolean;
     shimmedTypePins: ShimmedTypePinPolicy;
   },
@@ -1132,7 +1130,7 @@ function appEntrySource(packageName: string): string {
 // from the BB registry with \`npx shadcn add @bb/<name>\` (see components.json).
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Shell } from "@get-bb/plugin";
+import { Shell, Ui } from "@get-bb/plugin";
 import {
   definePlugin,
   useMutation,
@@ -1287,7 +1285,7 @@ function TodosPage() {
 }
 
 export default definePlugin({
-  inject: [Shell, Todos],
+  inject: [Shell, Todos, Ui],
   apply({ shell }) {
     // A page with an entry in the left sidebar, at /plugins/${id}/example-todos.
     // Shell has the other places: tabs, commands, settings and more.
@@ -1326,8 +1324,9 @@ it("adds, completes and removes todos", async () => {
 
 function appTestSource(): string {
   return `// @vitest-environment jsdom
+import { Shell } from "@get-bb/plugin";
 import { startPlugin } from "@get-bb/plugin/testing";
-import { loadPluginApp, renderSlot } from "@get-bb/plugin/testing/app";
+import { addedTo, loadPluginApp, renderSlot } from "@get-bb/plugin/testing/app";
 import { fireEvent } from "@testing-library/react";
 import { expect, it } from "vitest";
 import app from "./app";
@@ -1337,7 +1336,7 @@ it("shows a todo once it is added", async () => {
   const bb = await startPlugin(server);
   const loaded = await loadPluginApp(app);
   const page = renderSlot(
-    loaded.navPanels[0]!,
+    addedTo(loaded, Shell, "navPanel")[0]!,
     { subPath: "" },
     { services: bb.services },
   );

@@ -225,7 +225,7 @@ export const BUILTIN_PLUGINS = [
   {
     name: "mcp-gateway",
     pluginId: "bb--mcp-gateway",
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     name: "mcp",
@@ -240,6 +240,11 @@ export const BUILTIN_PLUGINS = [
   {
     name: "bulk-reply",
     pluginId: "bulk-reply",
+    defaultEnabled: true,
+  },
+  {
+    name: "share",
+    pluginId: "bb--share",
     defaultEnabled: true,
   },
   {

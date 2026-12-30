@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import {
+  Workspace,
   Composer,
   Environments,
   Files,
@@ -8,14 +9,15 @@ import {
   Terminals,
   Threads,
   ThreadsView,
+  Providers,
 } from "@get-bb/plugin";
 import { definePlugin } from "@get-bb/plugin/app";
 import {
-  useSidebarThreads,
   type PageTitle,
   type ThreadHeaderRowProps,
-} from "@get-bb/plugin/experimental-ui";
-import type { NavPanelProps, ThreadListProps } from "@get-bb/plugin/ui";
+  type NavPanelProps,
+  type ThreadListProps,
+} from "@get-bb/plugin/ui";
 import { Git } from "@get-bb/plugins/git";
 import { PullRequestStatus } from "@get-bb/plugins/github-pr-status";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -71,7 +73,7 @@ function ConductorNewChatPage(props: NavPanelProps) {
 
 function NewChatHeaderTitle({ subPath }: NavPanelProps) {
   const environmentId = environmentIdFromSubPath(subPath);
-  const { threads, projects } = useSidebarThreads();
+  const { threads, projects } = ThreadsView.useSidebar();
   const workspace =
     environmentId === null
       ? null
@@ -88,7 +90,7 @@ function NewChatHeaderTitle({ subPath }: NavPanelProps) {
 
 function useNewChatPageTitle({ subPath }: NavPanelProps): PageTitle | null {
   const environmentId = environmentIdFromSubPath(subPath);
-  const { threads, projects } = useSidebarThreads();
+  const { threads, projects } = ThreadsView.useSidebar();
   const workspace =
     environmentId === null
       ? null
@@ -108,17 +110,18 @@ function reportFailure(action: string, error: unknown): void {
 
 export default definePlugin({
   inject: [
+    Workspace,
     Composer,
     Environments,
     Files,
-    Git,
     Navigate,
-    PullRequestStatus,
+    Providers,
     Shell,
     Terminals,
     Threads,
     ThreadsView,
   ],
+  optional: [Git, PullRequestStatus],
   apply(ctx) {
     ctx.threadsView.list.add({
       id: "workspaces",

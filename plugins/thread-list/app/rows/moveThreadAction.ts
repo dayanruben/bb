@@ -3,16 +3,13 @@ import { useAtomValue } from "jotai";
 import { toast } from "sonner";
 import {
   THREAD_ACTION_GROUPS,
-  useSidebarThreads,
-} from "@get-bb/plugin/experimental-ui";
-import { Threads, type Client } from "@get-bb/plugin";
-import { useService } from "@get-bb/plugin/app";
-import type {
-  ThreadAction,
-  ThreadActionBulkItemInput,
-  ThreadActionItemInput,
-  ThreadActionTarget,
+  type ThreadAction,
+  type ThreadActionBulkItemInput,
+  type ThreadActionItemInput,
+  type ThreadActionTarget,
 } from "@get-bb/plugin/ui";
+import { ThreadsView, Threads, type Client } from "@get-bb/plugin";
+import { useService } from "@get-bb/plugin/app";
 import {
   buildSidebarEntitySectionId,
   normalizeSidebarSectionOrder,
@@ -60,7 +57,7 @@ export function useMoveDestinations():
   usePreferencesSync();
   const mode = useAtomValue(sidebarOrganizationModeAtom);
   const storedOrder = useAtomValue(sidebarManualSectionOrderAtom);
-  const { sections } = useSidebarThreads();
+  const { sections } = ThreadsView.useSidebar();
   const destinations =
     mode === "chronological"
       ? normalizeSidebarSectionOrder({

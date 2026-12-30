@@ -8,6 +8,8 @@ import {
   v1Entries,
   v1HostExports,
   v1Hooks,
+  v1Parts,
+  v1RootExports,
   v1ServerExports,
   v1UiExports,
   type V1Replacement,
@@ -52,7 +54,18 @@ const moved = new Map<string, ImportEdit>(
 );
 /** Where an export of a V1 module is now, when only its module and name changed. */
 function movedTo(module: string, name: string): ImportEdit | undefined {
-  if (module === `${sdk}/app`) return moved.get(name);
+  if (name in v1RootExports)
+    return {
+      from: name,
+      to: v1RootExports[name as keyof typeof v1RootExports],
+      module: "@get-bb/plugin",
+    };
+  if (module === `${sdk}/app`) {
+    const part = Object.entries(v1Parts).find(([from]) => from === name)?.[1];
+    return part === undefined
+      ? moved.get(name)
+      : { from: name, to: part, module: "@get-bb/plugin" };
+  }
   const entry = Object.entries(v1Entries).find(([from]) => from === module);
   return entry === undefined || name in v1HostExports
     ? undefined
@@ -92,6 +105,7 @@ export async function planApiMigration(
       files.push({ file: path, imports });
       edited.set(path, text);
     }
+    steps.push(...injected(path, text, imports));
     steps.push(...findSteps(path, text));
   }
   return {
@@ -104,9 +118,18 @@ export async function planApiMigration(
   };
 }
 
+const wordOf = (name: string) => `(?<![\\w$.])${name}(?![\\w$])`;
+/** A name such as `Markdown` is also a word in texts, so only its uses in code change. */
+function usesOf(name: string): string {
+  if (name.startsWith("experimental_")) return wordOf(name);
+  return name.startsWith("use")
+    ? `(?<![\\w$.])${name}(?=\\s*[(<])`
+    : `(?<=</?)${name}(?![\\w$])`;
+}
+
 function moveImports(source: string): { text: string; imports: ImportEdit[] } {
   const imports: ImportEdit[] = [];
-  const renames: ImportEdit[] = [];
+  const renames: { readonly pattern: string; readonly to: string }[] = [];
   let text = source.replace(
     statements,
     (
@@ -130,21 +153,40 @@ function moveImports(source: string): { text: string; imports: ImportEdit[] } {
           kept.push(item);
           continue;
         }
+        const isFree = (word: string) =>
+          !new RegExp(`(?<![\\w$])${word}(?![\\w$])`, "u").test(source);
+        const names = byModule.get(edit.module) ?? [];
+        byModule.set(edit.module, names);
+        const [service = "", part] = edit.to.split(".");
+        if (part !== undefined) {
+          if (keyword === "export") {
+            kept.push(item);
+            continue;
+          }
+          imports.push(edit);
+          const local = isFree(service) ? service : `Bb${service}`;
+          const spec = local === service ? service : `${service} as ${local}`;
+          if (!names.includes(spec)) names.push(spec);
+          renames.push({
+            pattern: usesOf(alias ?? name),
+            to: `${local}.${part}`,
+          });
+          continue;
+        }
         imports.push(edit);
-        const free = !new RegExp(`(?<![\\w$])${edit.to}(?![\\w$])`, "u").test(
-          source,
-        );
+        const free = isFree(edit.to);
         let local = alias ?? name;
         if (keyword === "import" && alias === undefined && free) {
           local = edit.to;
-          if (edit.to !== name) renames.push(edit);
+          if (edit.to !== name)
+            renames.push({ pattern: wordOf(name), to: edit.to });
         }
-        const names = byModule.get(edit.module) ?? [];
         names.push(
           `${inlineType}${edit.to}${local === edit.to ? "" : ` as ${local}`}`,
         );
-        byModule.set(edit.module, names);
       }
+      for (const [module, names] of byModule)
+        if (names.length === 0) byModule.delete(module);
       if (byModule.size === 0) return whole;
       if (kept.length > 0) byModule.set(from, kept);
       return [...byModule]
@@ -155,9 +197,32 @@ function moveImports(source: string): { text: string; imports: ImportEdit[] } {
         .join(";\n");
     },
   );
-  for (const { from, to } of renames)
-    text = text.replace(new RegExp(`(?<![\\w$.])${from}(?![\\w$])`, "gu"), to);
+  for (const { pattern, to } of renames)
+    text = text.replace(
+      new RegExp(`${statements.source}|${pattern}`, statements.flags),
+      (found) => (found.includes("{") ? found : to),
+    );
   return { text, imports };
+}
+
+/** A plugin has to name the services whose components and hooks it uses. */
+function injected(
+  file: string,
+  text: string,
+  imports: readonly ImportEdit[],
+): ManualStep[] {
+  const services = new Set(
+    imports.flatMap(({ to }) => (to.includes(".") ? to.split(".")[0]! : [])),
+  );
+  const line = text
+    .slice(0, text.indexOf('from "@get-bb/plugin"'))
+    .split("\n").length;
+  return [...services].map((service) => ({
+    file,
+    line,
+    from: service,
+    to: `${service} in the inject of definePlugin`,
+  }));
 }
 
 function findSteps(file: string, source: string): ManualStep[] {
@@ -174,16 +239,7 @@ function findSteps(file: string, source: string): ManualStep[] {
     });
 
   for (const match of text.matchAll(statements)) {
-    const [whole, , , list = "", , specifier = ""] = match;
-    if (/\/plugin-sdk\/next(?:\/|$)/u.test(specifier)) {
-      add(
-        match.index,
-        specifier,
-        "@get-bb/plugin",
-        "Preview API. Services now start with a capital letter: threads is Threads.",
-      );
-      continue;
-    }
+    const [whole, , , list = ""] = match;
     for (const item of list.split(",")) {
       const name =
         item

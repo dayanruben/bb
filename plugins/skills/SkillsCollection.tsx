@@ -30,8 +30,8 @@ import { ProvenancePill } from "./ProvenancePill";
 import { SkillDetailView } from "./SkillDetailView";
 import { skillScopeLabel } from "./skill-taxonomy";
 import type { ProviderInfo } from "@bb/domain";
-import { ProviderIcon } from "@get-bb/plugin/experimental-ui";
-import type { MarkdownProps } from "@get-bb/plugin/ui";
+import { Ui } from "@get-bb/plugin";
+import { type MarkdownProps } from "@get-bb/plugin/ui";
 
 type ResourceProviderFilter =
   | "owner:bb"
@@ -165,7 +165,7 @@ export function ProviderLogo({
   className?: string;
 }) {
   return (
-    <ProviderIcon
+    <Ui.ProviderIcon
       providerKind="agent"
       provider={provider ?? { id: providerId }}
       className={className}
@@ -664,7 +664,7 @@ interface SkillDetailDialogViewProps {
   canDelete: boolean;
   canOpenInEditor: boolean;
   isDeleting: boolean;
-  markdownDocument?: MarkdownProps["experimental_document"];
+  markdownDocument?: MarkdownProps["document"];
   onEdit: () => void;
   onRetry: () => void;
   onDelete: () => void;

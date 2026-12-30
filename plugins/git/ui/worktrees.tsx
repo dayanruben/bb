@@ -5,12 +5,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import {
-  useAppPanel,
-  useEnvironment,
-  type EnvironmentState,
-} from "@get-bb/plugin/experimental-ui";
-import { Hosts, Threads } from "@get-bb/plugin";
+import { type Environment } from "@get-bb/plugin/ui";
+import { Workspace, Hosts, Threads, type Snapshot } from "@get-bb/plugin";
 import { useObserve, useService } from "@get-bb/plugin/app";
 import { Button } from "@bb/shared-ui/button";
 import { DiffStatsTally } from "@bb/shared-ui/diff-stats-tally";
@@ -76,7 +72,7 @@ export function useThreadWorktreeIds(
   const state = useObserve(
     enabled && threadId ? threads.observe(threadId) : undefined,
   );
-  return state?.thread?.workEnvironmentIds ?? NO_IDS;
+  return state?.data?.workEnvironmentIds ?? NO_IDS;
 }
 
 const MANAGED_BRANCH_SUFFIX = /-(?:thr|env)_[a-z0-9]{10}$/;
@@ -88,10 +84,12 @@ export function branchLabel(branch: string | null): string | null {
   return slug.slice(slug.lastIndexOf("/") + 1) || branch;
 }
 
-function toWorktree(id: string, state: EnvironmentState): Worktree | null {
-  if (state.status === "loading") return null;
-  const { environment } = state;
-  if (environment === null) {
+function toWorktree(
+  id: string,
+  { status, data: environment }: Snapshot<Environment>,
+): Worktree | null {
+  if (status === "loading") return null;
+  if (environment === undefined) {
     return {
       id,
       machine: null,
@@ -162,7 +160,7 @@ function CollectWorktrees({
   loading,
 }: CollectProps) {
   const id = ids[index] ?? "";
-  const state = useEnvironment(id);
+  const state = Workspace.useEnvironment(id);
   const read = useMemo(() => toWorktree(id, state), [id, state]);
   const otherRepos =
     useGitOtherRepoChanges(
@@ -313,7 +311,7 @@ export function resolveShownWorktree(
 export function useOpenWorktreeDiff(
   threadId: string,
 ): (environmentId: string) => void {
-  const panel = useAppPanel();
+  const panel = Workspace.usePanel();
   return useCallback(
     (environmentId) => {
       pickWorktree(threadId, environmentId);

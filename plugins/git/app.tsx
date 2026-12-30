@@ -1,4 +1,7 @@
 import {
+  Device,
+  Ui,
+  Workspace,
   Environments,
   Hosts,
   Navigate,
@@ -13,7 +16,7 @@ import {
   lazy,
   THREAD_INFO_ROW_GROUPS,
   THREAD_INFO_SECTION_GROUPS,
-} from "@get-bb/plugin/experimental-ui";
+} from "@get-bb/plugin/ui";
 import { GIT_DIFF_TAB_ID, GitDiff } from "./contract.js";
 import { GitService } from "./rpc-contract.js";
 import { GitChangesContextCardRow } from "./ui/context-card/GitChangesContextCardRow.js";
@@ -58,6 +61,9 @@ const DiffTab = lazy(() =>
 
 export default definePlugin({
   inject: [
+    Device,
+    Ui,
+    Workspace,
     Environments,
     GitService,
     Hosts,

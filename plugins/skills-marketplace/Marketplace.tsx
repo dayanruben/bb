@@ -14,11 +14,9 @@ import {
   TOOLS_PAGE_BAND_CLASSES,
 } from "@bb/shared-ui/resource-list";
 import { CREATE_SKILL_PROMPT } from "@bb/client-core";
-import { Composer } from "@get-bb/plugin";
+import { Composer, Skills } from "@get-bb/plugin";
 import { useService } from "@get-bb/plugin/app";
-import { Skills } from "@get-bb/plugin/experimental";
 import { SkillsView } from "bb-plugin-bb--skills/contract";
-import { CreateSkillButton } from "bb-plugin-bb--skills/create-skill";
 import { buildSkillEditThreadPrompt } from "bb-plugin-bb--skills/edit-prompt";
 import {
   RegistrySkillDetailView,
@@ -402,7 +400,7 @@ export function MarketplacePage({ registrySkillId }: MarketplaceProps) {
       <RegistrySkillsBrowsePage
         skills={registrySkills}
         action={
-          <CreateSkillButton
+          <SkillsView.CreateButton
             onCreate={(prompt) => startThread(prompt ?? CREATE_SKILL_PROMPT)}
           />
         }

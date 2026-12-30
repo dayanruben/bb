@@ -7,8 +7,12 @@ import type {
   Observable,
   StreamSnapshot,
 } from "../client.js";
-import type { AppOutlet } from "../next-app.js";
-import type { AppOutletEntries, CollectingAppSlots } from "./app-slots.js";
+import type {
+  AppOutlet,
+  AppOutletEntries,
+  CollectingAppSlots,
+} from "./app-slots.js";
+import { coreCalls, coreParts } from "./core-parts.js";
 import { plainData } from "./plain-data.js";
 import { readTags, streamKeys } from "./read-tags.js";
 import { remoteMethod, scoped, wireInput, type Transport } from "../service.js";
@@ -20,6 +24,10 @@ import {
   entryTags,
   envelope,
   eventChannelName,
+  isBbOnly,
+  isPart,
+  refuseBbOnly,
+  onceOf,
   remoteKey,
   localKey,
   serviceOwner,
@@ -34,11 +42,14 @@ import {
 } from "./graph-contract.js";
 import type { AppRealtime } from "./legacy-realtime.js";
 import type { AppWorkspace, Workspace } from "../workspace.js";
+import { observed } from "./snapshot.js";
 
 export interface GraphAppEntry {
   readonly apiVersion: "plugin.1";
   readonly runtime: "app";
   readonly inject: readonly GraphService[];
+  /** Missing on an entry built before app entries had it. */
+  readonly optional?: readonly GraphService[];
   readonly provides: readonly GraphService[];
   apply(ctx: object): void;
 }
@@ -52,6 +63,7 @@ export function parseGraphAppEntry(value: object): GraphAppEntry {
     );
   if (
     !Array.isArray(entry.inject) ||
+    (entry.optional !== undefined && !Array.isArray(entry.optional)) ||
     !Array.isArray(entry.provides) ||
     typeof entry.apply !== "function"
   )
@@ -67,6 +79,18 @@ export interface GraphAppEnv {
   readonly client: ClientBinding;
   /** Events of one plugin. */
   realtime(pluginId: string): AppRealtime;
+  /** Whether an `optional` service of a plugin can be used now. */
+  available(service: GraphService): boolean;
+  /** Whether the plugin was installed from elsewhere, so not with bb or from a local folder. */
+  readonly published?: boolean;
+  /** Whether bb uses this entry for a service that it provides. */
+  serves(service: GraphService): boolean;
+  /** Make a component or a hook of this plugin safe to use in another one. */
+  share?(service: GraphService, name: string, value: unknown): unknown;
+  /** Told about each entry for a slot of bb's own. Tests read them as they were written. */
+  added?(slot: string, entry: object): void;
+  /** What a test uses in place of one of bb's own services. */
+  faked?(service: string): object | undefined;
 }
 
 /** Core slots, by service and member. */
@@ -90,7 +114,6 @@ const coreSlots: Readonly<Record<string, string>> = {
   "shell.providerIcon": targets.providerIcon,
   "shell.environmentProviderInputs": targets.environmentProviderInputs,
   "shell.machineProviderInputs": targets.machineProviderInputs,
-  "shell.newThreadPanelAction": targets.newThreadPanelAction,
   "threads/view.action": targets.threadAction,
   "threads/view.messageAction": targets.messageAction,
   "threads/view.rowMetadata": targets.threadRowMetadata,
@@ -99,9 +122,6 @@ const coreSlots: Readonly<Record<string, string>> = {
   "threads/view.infoRow": targets.threadInfoRow,
   "threads/view.infoSection": targets.threadInfoSection,
   "threads/view.contextItem": targets.threadContextItem,
-  "threads/view.contextSegment": targets.threadContextSegment,
-  "threads/view.contextCardRow": targets.threadContextCardRow,
-  "threads/view.contextCardSection": targets.threadContextCardSection,
   "threads/view.headerRow": targets.threadHeaderRow,
   "threads/view.headerTitle": targets.threadHeaderTitle,
   "threads/view.rail": targets.threadRail,
@@ -121,13 +141,17 @@ const coreClients: Readonly<Record<string, keyof AppProducts>> = {
   terminals: "@bb/terminals",
   system: "@bb/system",
   preferences: "@bb/preferences",
-  sidebar: "@bb/sidebar",
-  dialogs: "@bb/dialogs",
   composer: "@bb/composer",
   navigate: "@bb/navigate",
   "threads/view": "@bb/threadsView",
   sdk: "@bb/sdk",
 };
+
+/** The slot of a service that another plugin provides now. */
+const unusedOutlet: AppOutlet<object> & AppOutletEntries = Object.assign(
+  ({ children }: { children?: ReactNode }) => children ?? null,
+  { useEntries: () => [] },
+);
 
 function remoteOf(
   pluginId: string,
@@ -145,9 +169,35 @@ function remoteOf(
   };
 }
 
+/** A component or a hook of one of bb's own services. */
+export function corePart(
+  service: GraphService,
+  name: string,
+  fake?: object,
+): unknown {
+  const parts: object = coreParts;
+  const from = [fake, Reflect.get(parts, service.id) as unknown].find(
+    (part): part is object =>
+      part instanceof Object && Object.hasOwn(part, name),
+  );
+  return from && Reflect.get(from, name);
+}
+export function runPart(
+  service: GraphService,
+  name: string,
+  value: unknown,
+  args: readonly unknown[],
+): unknown {
+  if (!value) throw new Error(`"${service.id}.${name}" is not available`);
+  return service.members[name]!.kind === "component"
+    ? createElement(value as ComponentType, args[0] as object)
+    : (value as (...args: readonly unknown[]) => unknown)(...args);
+}
+
 export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
   const { pluginId, client, transport } = env;
   const { signal } = transport;
+  if (env.published) refuseBbOnly([...entry.inject, ...entry.provides]);
   let collecting = true;
   const register = (target: unknown, registration: object) => {
     if (!collecting)
@@ -158,26 +208,49 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
   function coreClient(service: GraphService) {
     const slots = Object.fromEntries(
       Object.entries(service.members).flatMap(([name, { kind }]) => {
-        const target = coreSlots[`${service.id}.${name}`];
+        const slot = `${service.id}.${name}`;
+        const target = coreSlots[slot];
         return kind === "slot" && target !== undefined
           ? [
               [
                 name,
                 Object.freeze({
-                  add: (item: object) => register(target, item),
+                  add(item: object) {
+                    const added = register(target, item);
+                    env.added?.(slot, item);
+                    return added;
+                  },
                 }),
               ],
             ]
           : [];
       }),
     );
+    const fake = env.faked?.(service.id);
+    if (fake)
+      return new Proxy(fake, {
+        get: (target, key) =>
+          Reflect.get(
+            Object.hasOwn(slots, key) ? slots : target,
+            key,
+          ) as unknown,
+      });
+    const own: object = {
+      ...(Reflect.get(coreCalls, service.id) as object | undefined),
+      ...slots,
+    };
     const calls = appCalls(service.id, client.products, signal);
     if (service.id === "threads")
-      return Object.freeze({ ...client.threads, ...calls });
+      return Object.freeze({
+        ...observed(client.threads, "thread"),
+        ...calls,
+      });
     if (service.id === "interactions")
       return Object.freeze({ render: register });
     const key = coreClients[service.id];
-    const product = key && client.products?.[key];
+    const found = key && client.products?.[key];
+    const product =
+      found && service.id !== "workspace" ? observed(found) : found;
     if (calls && !key) return calls;
     if (service.id === "workspace" && calls && product)
       return workspaceInApp(product as AppWorkspace, calls as Workspace);
@@ -193,12 +266,12 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
     if (key && !product)
       throw new Error(`"${service.id}" is not available in this app`);
     if (!product) {
-      if (!Object.keys(slots).length)
+      if (!Object.keys(own).length && !Object.hasOwn(coreParts, service.id))
         throw new Error(`"${service.id}" has nothing for an app entry`);
-      return Object.freeze(slots);
+      return Object.freeze(own);
     }
-    return Object.keys(slots).length
-      ? wrapAppAction(product, (inner) => Object.freeze({ ...inner, ...slots }))
+    return Object.keys(own).length
+      ? wrapAppAction(product, (inner) => Object.freeze({ ...inner, ...own }))
       : product;
   }
 
@@ -307,7 +380,7 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
               throw new Error(
                 `"${service.id}.${name}" needs a title to show in Settings`,
               );
-            const target = { key: slotTarget(service, name) };
+            const target = slotTarget(service, name);
             if (!member.carriesData) return register(target, item);
             const label = `"${service.id}.${name}" entry "${String(item.id)}"`;
             register(target, { ...item, data: plainData(label, item.data) });
@@ -341,7 +414,11 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
       ? coreClient(service)
       : pluginClient(service);
   };
-  for (const service of entry.inject) {
+  const optional = entry.optional ?? [];
+  const usable = (service: GraphService) =>
+    !(env.published && isBbOnly(service)) &&
+    (service.core === true || env.available(service));
+  for (const service of [...entry.inject, ...optional.filter(usable)]) {
     bind(service);
     if (!service.core)
       for (const [name, { kind }] of Object.entries(service.members))
@@ -352,20 +429,20 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
   const outlets = new Map<string, AppOutlet<object> & AppOutletEntries>();
   const locals = new Map<string, GraphService>();
   for (const service of entry.provides) {
-    if (serviceOwner(service.id) !== pluginId)
-      throw new Error(
-        `Only the "${serviceOwner(service.id)}" plugin can provide "${service.id}" in the app`,
-      );
+    const serves = env.serves(service);
     for (const [name, { kind, replaceable }] of Object.entries(
       service.members,
     )) {
       if (kind === "slot")
         outlets.set(
           `${service.id}.${name}`,
-          env.slots.declare(slotName(service, name), {
-            mode: "list",
-            replaceable,
-          }),
+          serves
+            ? env.slots.declare(slotName(service, name), {
+                mode: "list",
+                owner: serviceOwner(service.id),
+                replaceable,
+              })
+            : unusedOutlet,
         );
       else locals.set(service.id, service);
     }
@@ -375,6 +452,28 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
   let effects = 0;
   const provided = new Set<string>();
   const own = new Set(entry.inject.map(({ id }) => contextKey(id)));
+  function on(
+    name: string,
+    listener: (payload: unknown) => void,
+    options?: { signal?: AbortSignal },
+  ) {
+    const event = events.get(name);
+    const payload = event?.service.members[event.member]?.payload;
+    if (!event || !payload)
+      throw new Error(
+        entry.inject.some(({ id }) => name.startsWith(`${id}/`))
+          ? `Cannot listen to "${name}" in an app entry. It gets the events of plugins. For a value of bb, use useObserve.`
+          : `Cannot listen to "${name}". Add the service that declares it to inject.`,
+      );
+    return env.realtime(serviceOwner(event.service.id)).on(
+      {
+        name: eventChannelName(event.service.id, event.member),
+        schema: payload,
+      },
+      listener,
+      options,
+    );
+  }
   const ctx = {
     ...Object.fromEntries(
       Object.entries(clients).filter(([key]) => own.has(key)),
@@ -382,26 +481,8 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
     pluginId,
     signal,
     log: console,
-    on(
-      name: string,
-      listener: (payload: unknown) => void,
-      options?: { signal?: AbortSignal },
-    ) {
-      const event = events.get(name);
-      const payload = event?.service.members[event.member]?.payload;
-      if (!event || !payload)
-        throw new Error(
-          `Cannot listen to "${name}". Add the service that declares it to inject.`,
-        );
-      return env.realtime(serviceOwner(event.service.id)).on(
-        {
-          name: eventChannelName(event.service.id, event.member),
-          schema: payload,
-        },
-        listener,
-        options,
-      );
-    },
+    on,
+    once: onceOf(on as Parameters<typeof onceOf>[0]),
     provide(service: GraphService, implementation: object) {
       if (!collecting)
         throw new Error(`"${service.id}" must be provided during apply`);
@@ -412,12 +493,57 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
         );
       if (provided.has(service.id))
         throw new Error(`"${service.id}" is already provided`);
-      for (const [name, { kind }] of Object.entries(known.members))
-        if (kind === "local" && Reflect.get(implementation, name) === undefined)
+      const shared: PropertyDescriptorMap = {};
+      for (const [name, member] of Object.entries(known.members)) {
+        if (member.kind === "slot") continue;
+        const value: unknown = Reflect.get(implementation, name);
+        if (value === undefined)
           throw new TypeError(`"${service.id}.${name}" is not implemented`);
-      if (locals.has(known.id))
-        client.provide({ key: localKey(known) }, implementation);
+        if (isPart(member) && env.share)
+          shared[name] = { value: env.share(known, name, value) };
+      }
+      if (locals.has(known.id) && env.serves(known))
+        client.provideFor(
+          serviceOwner(known.id),
+          { key: localKey(known) },
+          Object.create(implementation, shared) as object,
+        );
       provided.add(service.id);
+      return clients[contextKey(service.id)];
+    },
+    inject(
+      services: readonly GraphService[],
+      setup: (child: object) => unknown,
+    ) {
+      if (!collecting) throw new Error("ctx.inject must run during apply");
+      const unlisted = services.find(
+        ({ id }) => !optional.some((service) => service.id === id),
+      );
+      if (unlisted)
+        throw new Error(
+          `Cannot follow "${unlisted.id}". Add it to this entry's optional.`,
+        );
+      if (!services.every(usable)) return;
+      const cleanup = setup(
+        Object.freeze({
+          ...Object.fromEntries(
+            services.map(({ id }) => {
+              const key = contextKey(id);
+              return [key, clients[key]];
+            }),
+          ),
+          signal,
+          on: ctx.on,
+          once: ctx.once,
+          effect: ctx.effect,
+        }),
+      );
+      if (cleanup instanceof Promise) {
+        void cleanup.catch(() => {});
+        throw new TypeError("The setup of ctx.inject must be synchronous");
+      }
+      if (typeof cleanup === "function")
+        signal.addEventListener("abort", () => void cleanup(), { once: true });
     },
     effect(start: () => (() => void | Promise<void>) | void) {
       if (!collecting) throw new Error("ctx.effect must run during apply");
@@ -488,8 +614,27 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
       input.children,
     );
   }
+  function requireClient(service: GraphService) {
+    if (Object.hasOwn(clients, contextKey(service.id))) return;
+    throw new Error(
+      optional.some(({ id }) => id === service.id)
+        ? `"${service.id}" is not available. Use it only in what ctx.inject adds.`
+        : `"${service.id}" is not available here. Add it to this app entry's inject.`,
+    );
+  }
+  function partOf(service: GraphService, name: string): unknown {
+    if (service.core) return corePart(service, name, env.faked?.(service.id));
+    const model = client
+      .service<object>({ key: localKey(service) })
+      .getSnapshot();
+    return model && Reflect.get(model, name);
+  }
   return {
     ...clients,
+    usePart(service: GraphService, name: string, args: readonly unknown[]) {
+      requireClient(service);
+      return runPart(service, name, partOf(service, name), args);
+    },
     Outlet,
     useSlotEntries: (service: GraphService, slot: string) =>
       outletOf(service, slot).useEntries(),
@@ -497,12 +642,16 @@ export function applyGraphApp(entry: GraphAppEntry, env: GraphAppEnv): object {
     // Called as a method: the app replaces some clients for the surface that a
     // component is drawn on, and `this` is that replaced copy.
     service(this: Record<string, unknown>, service: GraphService) {
-      const key = contextKey(service.id);
-      if (!Object.hasOwn(clients, key))
+      requireClient(service);
+      return this[contextKey(service.id)];
+    },
+    optionalService(this: Record<string, unknown>, service: GraphService) {
+      if (!optional.some(({ id }) => id === service.id))
         throw new Error(
-          `"${service.id}" is not available here. Add it to this app entry's inject.`,
+          `"${service.id}" is not optional here. Add it to this app entry's optional.`,
         );
-      return this[key];
+      const key = contextKey(service.id);
+      return Object.hasOwn(clients, key) ? this[key] : undefined;
     },
   };
 }

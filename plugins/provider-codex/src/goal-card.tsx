@@ -1,10 +1,5 @@
-import {
-  CollapsibleStackCard,
-  useThreadExtensionState,
-} from "@get-bb/plugin/experimental-ui";
-import { Threads } from "@get-bb/plugin";
+import { Ui, ThreadsView, Composer, Threads } from "@get-bb/plugin";
 import { useService } from "@get-bb/plugin/app";
-import { useComposer } from "@get-bb/plugin/ui";
 import { Icon } from "@/components/ui/icon";
 import {
   codexGoalStateSchema,
@@ -44,7 +39,7 @@ function formatTokenUsage(goal: CodexGoal): string {
 function GoalCard({ threadId }: { threadId: string }) {
   const threads = useService(Threads);
   const state = codexGoalStateSchema.safeParse(
-    useThreadExtensionState(threadId, "goal"),
+    ThreadsView.useExtensionState(threadId, "goal"),
   );
   const goal = state.success ? state.data : null;
   const title = goal === null ? undefined : GOAL_STATUS_TITLES[goal.status];
@@ -52,7 +47,7 @@ function GoalCard({ threadId }: { threadId: string }) {
   const isActive = goal.status === "active";
   const objective = goal.objective.trim();
   return (
-    <CollapsibleStackCard
+    <Ui.CollapsibleStackCard
       label="Goal"
       title={title}
       icon="Target"
@@ -84,12 +79,12 @@ function GoalCard({ threadId }: { threadId: string }) {
           </span>
         </div>
       </div>
-    </CollapsibleStackCard>
+    </Ui.CollapsibleStackCard>
   );
 }
 
 export function CodexGoalBanner() {
-  const { scope } = useComposer();
+  const { scope } = Composer.useCurrent();
   return scope.kind === "thread" ? (
     <GoalCard threadId={scope.threadId} />
   ) : null;
