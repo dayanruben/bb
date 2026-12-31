@@ -8,6 +8,16 @@ type Entry<K extends keyof Core.SlotRegistrations> = NativeSlot<
 >;
 
 type Calls<Api> = { readonly [K in keyof Api]: Local<Api[K]> };
+type ProviderIcon = Core.SlotRegistrations["@bb/providerIcon"];
+type AgentPresentation = Omit<ProviderIcon, "providerKind"> & {
+  activity?: "compact" | "hidden";
+  message?: import("react").ComponentType<Core.AgentMessageProps>;
+  timelineFooter?: import("react").ComponentType<{
+    threadId: string;
+    working: boolean;
+  }>;
+};
+
 type ShellMembers = Calls<CoreCalls["shell"]> & {
   /** A page with an entry in the navigation. */
   readonly navPanel: Entry<"@bb/navigation">;
@@ -31,7 +41,10 @@ type ShellMembers = Calls<CoreCalls["shell"]> & {
     (entry: Core.SidebarFooterAction): void;
   }>;
   readonly icon: Entry<"@bb/icon">;
-  readonly providerIcon: Entry<"@bb/providerIcon">;
+  readonly providerIcon: NativeSlot<
+    (entry: Omit<ProviderIcon, "threadHeader">) => void
+  >;
+  readonly agentPresentation: NativeSlot<(entry: AgentPresentation) => void>;
   readonly environmentProviderInputs: Entry<"@bb/environmentProviderInputs">;
   readonly machineProviderInputs: Entry<"@bb/machineProviderInputs">;
 };
@@ -55,6 +68,7 @@ export const Shell = declare(
     sidebarFooter: "slot",
     icon: "slot",
     providerIcon: "slot",
+    agentPresentation: "slot",
     environmentProviderInputs: "slot",
     machineProviderInputs: "slot",
     ...({

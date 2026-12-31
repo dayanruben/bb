@@ -1425,10 +1425,10 @@ async function applyLoadedCandidate(
   if (entry !== undefined)
     state.uses.set(pluginId, usedUiProviders(facts, entry));
   clients.commit();
-  deps.setRegistrations(
-    pluginId,
-    appContext ? Object.assign(collected, { appContext }) : collected,
-  );
+  const registrations: PluginRegistrationSet = appContext
+    ? Object.assign(collected, { appContext })
+    : collected;
+  deps.setRegistrations(pluginId, registrations);
   if (replacesActiveGeneration) deps.flushSlotBatch();
   state.records.set(pluginId, record);
   state.appliedHashes.set(pluginId, candidate.bundle.hash);
