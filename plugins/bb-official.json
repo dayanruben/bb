@@ -82,7 +82,15 @@
     "category": "agents-and-providers",
     "screenshots": []
   },
+  "agent-chat": {
+    "category": "agents-and-providers",
+    "screenshots": []
+  },
   "dots": {
+    "category": "agents-and-providers",
+    "screenshots": []
+  },
+  "grok-bot": {
     "category": "agents-and-providers",
     "screenshots": []
   },

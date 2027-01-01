@@ -10,6 +10,7 @@ import {
 } from "@get-bb/plugin";
 import { definePlugin, useObserve } from "@get-bb/plugin/app";
 import { THREAD_INFO_SECTION_GROUPS } from "@get-bb/plugin/ui";
+import { AgentChat } from "bb-plugin-bb--agent-chat/contract";
 import {
   Bots,
   defaultCapabilities,
@@ -21,7 +22,7 @@ import {
 } from "./src/contract.js";
 import { AppearanceEditor, Sprite } from "./src/appearance.js";
 import { Activity } from "./src/activity.js";
-import { ChatMessage, TypingBubble } from "./src/chat.js";
+import { ChatMessage, Thinking } from "./src/chat.js";
 import "./src/profile.css";
 
 function Shimmer() {
@@ -230,6 +231,7 @@ function ProfileSection({
   archived: boolean;
 }) {
   const snapshot = useObserve(bots.profile(threadId));
+  const mayEdit = useObserve(bots.mayEdit(threadId)).data === true;
   const [editing, setEditing] = useState<Profile | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -259,7 +261,7 @@ function ProfileSection({
         ) : null
       }
       trailing={
-        value && !editing && !archived ? (
+        value && mayEdit && !editing && !archived ? (
           <button
             type="button"
             className="bots-info-link"
@@ -331,7 +333,16 @@ function ProfileSection({
 }
 
 export default definePlugin({
-  inject: [Bots, Providers, Threads, Shell, ThreadsView, Ui, Workspace],
+  inject: [
+    AgentChat,
+    Bots,
+    Providers,
+    Threads,
+    Shell,
+    ThreadsView,
+    Ui,
+    Workspace,
+  ],
   apply(ctx) {
     function useBotProvider() {
       const { data } = useObserve(ctx.providers.observe());
@@ -357,10 +368,17 @@ export default definePlugin({
       const [open, setOpen] = useState(false);
       const look = useLook(threadId);
       const { data } = useObserve(ctx.threads.observe(threadId));
+      const mayEdit = useObserve(ctx.bbBots.mayEdit(threadId)).data === true;
       if (!look)
         return (
           <span className="bots-avatar">
             <Shimmer />
+          </span>
+        );
+      if (!mayEdit)
+        return (
+          <span className="bots-avatar">
+            <Sprite look={look} small />
           </span>
         );
       return (
@@ -401,17 +419,29 @@ export default definePlugin({
         </>
       );
     }
-    function Waiting({ threadId }: { threadId: string }) {
+    function Waiting({
+      threadId,
+      action,
+    }: {
+      threadId: string;
+      action: string | null;
+    }) {
       const { data } = useObserve(ctx.bbBots.activity(threadId));
-      return <TypingBubble tasks={data} />;
+      return (
+        <Thinking
+          tasks={data}
+          portrait={<Portrait threadId={threadId} />}
+          action={action}
+        />
+      );
     }
     ctx.shell.agentPresentation.add({
       providerId: "bb--bots",
       activity: "hidden",
       message: ChatMessage,
-      timelineFooter: function Indicator({ threadId, working }) {
+      timelineFooter: function Indicator({ threadId, working, action }) {
         return useBotProvider() && working ? (
-          <Waiting key={threadId} threadId={threadId} />
+          <Waiting key={threadId} threadId={threadId} action={action} />
         ) : null;
       },
       icon: function BotIcon({ threadId, className }) {

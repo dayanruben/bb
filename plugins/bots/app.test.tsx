@@ -10,8 +10,11 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { TaskLine } from "./src/activity.js";
 import { Shell, ThreadsView } from "@get-bb/plugin";
+import { fakeService } from "@get-bb/plugin/testing";
 import { addedTo, loadPluginApp, renderSlot } from "@get-bb/plugin/testing/app";
-import { ChatMessage, TypingBubble } from "./src/chat.js";
+import { AgentChat } from "bb-plugin-bb--agent-chat/contract";
+import { parts } from "../agent-chat/src/parts.js";
+import { ChatMessage, Thinking } from "./src/chat.js";
 import { AppearanceEditor } from "./src/appearance.js";
 import { Preferences } from "./app.js";
 import { initial, type Look } from "./src/contract.js";
@@ -47,9 +50,13 @@ it("does not offer an appearance editor on a saved thread while Bots is off", as
   ).toBeNull();
 });
 
-it("waits for task state and stays silent during scheduled wakes", () => {
-  const { rerender } = render(<TypingBubble tasks={undefined} />);
-  expect(screen.queryByRole("status")).toBeNull();
+it("draws messages with Agent Chat and stays silent during scheduled wakes", async () => {
+  const options = {
+    appContext: await loadPluginApp(() => import("./app.js"), {
+      pluginId: "bb--bots",
+    }),
+    services: [fakeService(AgentChat, parts)],
+  };
   const task = {
     id: "scheduled",
     revision: 1,
@@ -59,65 +66,47 @@ it("waits for task state and stays silent during scheduled wakes", () => {
     nextAt: 1000,
     history: [],
   };
-  rerender(<TypingBubble tasks={[{ ...task, run: { startedAt: 1000 } }]} />);
-  expect(screen.queryByRole("status")).toBeNull();
-  rerender(<TypingBubble tasks={[{ ...task, run: null }]} />);
-  expect(
-    screen.getByRole("status", { name: "Waiting for a Bot reply" }),
-  ).toBeTruthy();
-});
-
-it("uses the native layout and actions for imported user messages", () => {
-  render(
-    <ChatMessage
-      messageSeq={2}
-      Original={() => <button>Native user message</button>}
-      message={{ id: "mine", createdAt: 1, role: "user" }}
-      threadId="demo"
-      previousMessage={null}
-      nextMessage={null}
-      content="Reply bubble"
-      actions={<button>Reply menu</button>}
-    />,
+  const status = (
+    tasks: Parameters<typeof Thinking>[0]["tasks"],
+    action?: string,
+  ) => {
+    cleanup();
+    renderSlot(
+      {
+        component: () => (
+          <Thinking tasks={tasks} portrait="face" action={action} />
+        ),
+      },
+      {},
+      options,
+    );
+    return screen.queryByRole("status")?.textContent;
+  };
+  expect(status(undefined)).toBeUndefined();
+  expect(status([{ ...task, run: { startedAt: 1000 } }])).toBeUndefined();
+  expect(status([{ ...task, run: null }])).toBe("faceThinking");
+  expect(status([{ ...task, run: null }], "Checking your calendar")).toBe(
+    "faceChecking your calendar",
   );
-  expect(screen.getByRole("button").textContent).toBe("Native user message");
-  expect(screen.queryByText("Reply bubble")).toBeNull();
-});
-
-it("keeps actions beside each reply and adds space only at the end of a run", () => {
-  const start = new Date(2026, 6, 1, 18, 0).getTime();
-  const message = (
-    createdAt: number,
-    next: number,
-    role: "assistant" | "user" = "assistant",
-  ) => (
-    <ChatMessage
-      messageSeq={1}
-      Original={() => null}
-      message={{ id: "first", createdAt, role: "assistant" }}
-      threadId="demo"
-      previousMessage={null}
-      nextMessage={{ id: "next", createdAt: next, role }}
-      content="Body"
-      actions={<button>Menu</button>}
-    />
-  );
-  const { rerender } = render(message(start, start + 1000));
-  const bubble = screen.getByText("Body");
-  const continues = () => bubble.parentElement?.hasAttribute("data-continues");
-  expect(continues()).toBe(true);
   expect(
-    bubble.nextElementSibling?.contains(
-      screen.getByRole("button", { name: "Menu" }),
-    ),
-  ).toBe(true);
-  rerender(message(start, start + 1000, "user"));
-  expect(continues()).toBe(false);
-  rerender(message(start, start + 1800000));
-  expect(continues()).toBe(false);
-  const midnight = new Date(2026, 6, 2, 0, 0).getTime();
-  rerender(message(midnight - 500, midnight));
-  expect(continues()).toBe(false);
+    status([{ ...task, run: { startedAt: 1000 } }], "Checking the news"),
+  ).toBeUndefined();
+  renderSlot(
+    { component: ChatMessage },
+    {
+      messageSeq: 2,
+      Original: () => null,
+      message: { id: "mine", createdAt: 1, role: "user" as const },
+      threadId: "demo",
+      previousMessage: null,
+      nextMessage: null,
+      content: "My message",
+      actions: <button>Menu</button>,
+    },
+    options,
+  );
+  expect(screen.getByText("My message").hasAttribute("data-mine")).toBe(true);
+  expect(screen.getByRole("button", { name: "Menu" })).toBeTruthy();
 });
 
 it("previews a new character without mutating the saved look on cancel", () => {

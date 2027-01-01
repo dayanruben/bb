@@ -78,40 +78,48 @@ it("groups contiguous activity per turn without swallowing messages or preloaded
   ]);
 });
 
-it("keeps approvals, background controls, notices, failures and interruptions out of disclosures", () => {
+it("keeps input requests and notices visible, but hides background and failed work in hidden mode", () => {
   const script = {
     itemId: "task",
     jobId: "j_42",
     status: "pending" as const,
     completedAt: null,
   };
+  const failures: TimelineRow[] = [
+    commandRow({ command: "run", approvalStatus: "denied" }),
+    commandRow({ command: "run", exitCode: 1 }),
+    { ...delegationRow(), backgroundScript: { ...script, status: "error" } },
+    delegationRow({ status: "error", childRows: [toolRow()] }),
+    toolRow({ status: "error" }),
+    toolRow({ status: "interrupted" }),
+  ];
   const controls: TimelineRow[] = [
     approvalRow({}),
     questionRow({}),
     toolRow({ approvalStatus: "waiting_for_approval" }),
-    commandRow({ command: "run", approvalStatus: "denied" }),
-    commandRow({ command: "run", exitCode: 1 }),
+    systemRow({ operationKind: "warning" }),
+    systemRow({ operationKind: "thread-interrupted" }),
+    systemRow({ systemKind: "error", status: "error" }),
+  ];
+  const background: TimelineRow[] = [
     backgroundScriptRow({
       stoppable: true,
       taskStatus: "running",
       status: "pending",
     }),
     { ...delegationRow(), backgroundScript: script },
-    { ...delegationRow(), backgroundScript: { ...script, status: "error" } },
-    toolRow({ status: "error" }),
-    systemRow({ operationKind: "warning" }),
-    systemRow({ operationKind: "thread-interrupted" }),
-    systemRow({ systemKind: "error", status: "error" }),
+    { ...delegationRow({ status: "pending" }), background: true },
   ];
-  for (const control of controls) {
-    const rows = group([tool, control, thought]).rows;
+  for (const row of [...controls, ...background, ...failures]) {
+    const rows = group([tool, row, thought]).rows;
     expect(rows).toHaveLength(3);
-    expect(rows[1]).toBe(control);
-    const expected =
-      control.kind === "work" && control.workKind === "delegation"
-        ? { ...control, childRows: [] }
-        : control;
-    expect(hiddenTimeline([tool, control, thought]).rows).toEqual([expected]);
+    expect(rows[1]).toBe(row);
+  }
+  for (const row of [...background, ...failures]) {
+    expect(hiddenTimeline([tool, row, reply]).rows).toEqual([reply]);
+  }
+  for (const control of controls) {
+    expect(hiddenTimeline([tool, control, thought]).rows).toEqual([control]);
   }
   const child = delegationRow({ id: "child", childRows: [approvalRow({})] });
   const parent = delegationRow({ id: "parent", childRows: [child] });
@@ -149,7 +157,8 @@ function transcript(
           activity,
           timelineFooter:
             activity === "hidden"
-              ? ({ working }) => (working ? <span>Typing</span> : null)
+              ? ({ working, action }) =>
+                  working ? <span>{action ?? "Typing"}</span> : null
               : undefined,
           message,
         },
@@ -206,7 +215,16 @@ it("shows only the footer during hidden work and no trace after completion", () 
   expect(screen.getByText("Typing")).toBe(indicator);
   expect(container.textContent).not.toMatch(/Inspect|Working|Thinking/);
   expect(container.querySelector('[data-timeline-row-id="read"]')).toBeNull();
-  rerender(view([prompt, thought, tool, reply]));
+  const failed = toolRow({
+    id: "failed",
+    toolName: "codemode",
+    status: "error",
+    presentation: {
+      icon: { glyph: "Code" },
+      label: { pending: "Inspect jobs", completed: "Inspect jobs" },
+    },
+  });
+  rerender(view([prompt, thought, tool, failed, reply]));
   expect(screen.getByText("Please check")).toBeTruthy();
   expect(screen.getByText("Here is the answer.")).toBeTruthy();
   expect(container.textContent).not.toMatch(
@@ -214,6 +232,64 @@ it("shows only the footer during hidden work and no trace after completion", () 
   );
   rerender(view([prompt, tool], true, null, "other"));
   expect(screen.queryByText("Typing")).toBeNull();
+});
+
+it("tells the footer what the agent says it is doing, and nothing it didn't write", () => {
+  const view = transcript(undefined, "hidden");
+  const prompt = conversationRow({
+    id: "ask",
+    seq: 1,
+    role: "user",
+    text: "Am I free on Friday?",
+  });
+  const script = (
+    id: string,
+    description: string | undefined,
+    status: "pending" | "completed",
+  ) => {
+    const label = description ?? "Running script";
+    return toolRow({
+      id,
+      toolName: "codemode",
+      toolArgs: { code: "secret()", ...(description && { description }) },
+      status,
+      presentation: {
+        icon: { glyph: "Code" },
+        label: { pending: label, completed: label },
+      },
+    });
+  };
+  const checking = script("one", "Checking your calendar", "pending");
+  const { container, rerender } = render(view([prompt], true));
+  const shows = (rows: TimelineRow[], working = true) => {
+    rerender(view(rows, working));
+    return container.textContent;
+  };
+  expect(shows([prompt, checking])).toContain("Checking your calendar");
+  expect(container.textContent).not.toMatch(/secret|Typing/);
+  const checked = script("one", "Checking your calendar", "completed");
+  expect(shows([prompt, checked, thought])).toContain("Checking your calendar");
+  expect(
+    shows([
+      prompt,
+      checking,
+      reply,
+      script("two", "Writing it down", "completed"),
+    ]),
+  ).toContain("Checking your calendar");
+  expect(
+    shows([prompt, checked, script("two", undefined, "pending")]),
+  ).not.toContain("Running script");
+  expect(shows([prompt, { ...tool, status: "pending" }])).toContain("Typing");
+  expect(shows([prompt, turnRow({ children: [checking] })])).toContain(
+    "Checking your calendar",
+  );
+  expect(shows([prompt, checked, reply, { ...prompt, id: "next" }])).toContain(
+    "Typing",
+  );
+  expect(shows([prompt, checked, reply], false)).not.toMatch(
+    /Typing|Checking your calendar/,
+  );
 });
 
 it("keeps messages and nested requests without showing their routine siblings", () => {
@@ -269,7 +345,7 @@ it("keeps a single disclosure open as thinking streams, tools run and the answer
   expect(disclosure.getAttribute("aria-expanded")).toBe("false");
 });
 
-it("frames only the owner's replies across work and turns, preserving native prompts and actions", () => {
+it("frames only the owner's conversation across work and turns, preserving content and actions", () => {
   const view = transcript(
     ({ message, previousMessage, nextMessage, content, actions }) => (
       <div
@@ -302,27 +378,25 @@ it("frames only the owner's replies across work and turns, preserving native pro
   });
   const rows = [prompt, tool, response, followUp];
   const { container, rerender } = render(view(rows));
-  expect(screen.queryByTestId("frame-user")).toBeNull();
-  const promptMarkup = () =>
-    screen.getByText("Hello").closest("[data-message-column]")?.outerHTML;
-  const framedPrompt = promptMarkup();
-  expect(framedPrompt).toBeTruthy();
+  const prompts = screen.getAllByTestId("frame-user");
+  expect(prompts.map((prompt) => prompt.textContent)).toEqual([
+    expect.stringContaining("Hello"),
+    expect.stringContaining("Thanks"),
+  ]);
+  expect(prompts[0]?.closest("[data-message-column]")).toBeTruthy();
   expect(screen.getByTestId("frame-assistant").dataset.after).toBe("follow-up");
   expect(screen.getByTestId("frame-assistant").dataset.before).toBe("question");
   expect(
     screen.getByTestId("frame-assistant").querySelector("strong")?.textContent,
   ).toBe("Ready");
-  expect(container.querySelectorAll("time")).toHaveLength(2);
-  expect(
-    screen.getByTestId("frame-assistant").querySelector("time"),
-  ).toBeNull();
+  expect(container.querySelectorAll("time")).toHaveLength(0);
   expect(screen.getByRole("button", { name: /Worked/ })).toBeTruthy();
   expect(
     screen.getAllByRole("button", { name: "Message actions" }),
   ).toHaveLength(3);
   rerender(view(rows, false, null, "unrelated"));
   expect(screen.queryByTestId("frame-assistant")).toBeNull();
-  expect(promptMarkup()).toBe(framedPrompt);
+  expect(screen.queryByTestId("frame-user")).toBeNull();
   expect(container.querySelectorAll("time")).toHaveLength(3);
 });
 
@@ -540,7 +614,7 @@ it("keeps live background jobs visible without automatically opening script outp
   expect(job?.textContent).not.toContain("Raw script output");
 });
 
-it("only lets the owning provider present its own imported input inside the native user bubble", () => {
+it("only lets the owning provider replace a user message inside the native bubble", () => {
   const view = transcript(({ message, messageSeq, Original }) =>
     message.role === "user" && messageSeq !== 3 ? (
       <Original>
@@ -586,7 +660,8 @@ it("only lets the owning provider present its own imported input inside the nati
   expect(
     screen.getByText("Updated 2").closest("[data-message-column]"),
   ).toBeTruthy();
-  expect(screen.getByText("Local")).toBeTruthy();
+  expect(screen.getByText("Updated 1")).toBeTruthy();
+  expect(screen.queryByText("Local")).toBeNull();
   expect(screen.getByText("Unchanged")).toBeTruthy();
   expect(screen.getByText("Answer")).toBeTruthy();
   expect(document.querySelectorAll("[data-message-column]")).toHaveLength(4);
@@ -595,6 +670,7 @@ it("only lets the owning provider present its own imported input inside the nati
     screen.getAllByRole("button", { name: "Message actions" }),
   ).toHaveLength(4);
   rerender(view(rows, false, null, "other"));
+  expect(screen.getByText("Local")).toBeTruthy();
   expect(screen.getByText("Original")).toBeTruthy();
   expect(screen.queryByText("Updated 2")).toBeNull();
 });

@@ -5,6 +5,16 @@
       "route": "method caf7c1a155c9"
     }
   },
+  "bb--agent-chat/view": {
+    "version": "1.0",
+    "members": {
+      "Files": "component f64d1d730c1d",
+      "Message": "component f64d1d730c1d",
+      "Options": "component f64d1d730c1d",
+      "Reactions": "component f64d1d730c1d",
+      "Working": "component f64d1d730c1d"
+    }
+  },
   "bb-account": {
     "version": "1.0",
     "members": {
@@ -134,6 +144,12 @@
     "version": "1.0",
     "members": {
       "connection": "method dd566f38af55"
+    }
+  },
+  "navigation/header": {
+    "version": "1.0",
+    "members": {
+      "showBack": "local 38576924f34f"
     }
   },
   "provider-retry": {
