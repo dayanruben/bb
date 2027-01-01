@@ -36,7 +36,7 @@
   },
   "dependencies": {
     "@bb/shared-ui": "workspace:*",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -52,7 +52,7 @@
     "@types/ws": "^8.18.2",
     "better-sqlite3": "13.0.3",
     "cron-parser": "^5.10.7",
-    "hono": "4.13.23",
+    "hono": "4.13.26",
     "jsdom": "^29.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
