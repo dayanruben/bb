@@ -18,8 +18,8 @@
   },
   "dependencies": {
     "@bb/tunnel-contract": "workspace:*",
-    "hono": "^4.13.23",
-    "ws": "^8.23.1"
+    "hono": "^4.13.26",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@bb/tsconfig": "workspace:*",
